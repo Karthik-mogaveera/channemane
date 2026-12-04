@@ -333,3 +333,163 @@ describe("Pit3D Interaction & Physical Seed Rendering Suite", () => {
     expect(onCapture).not.toHaveBeenCalled();
   });
 });
+
+import * as THREE from "three";
+import { createInitialGame } from "../../src/engine/board";
+import { getSelectablePits } from "../../src/engine/selection";
+import { mapEngineToVisualState } from "../../src/adapters/engineToVisualState";
+import {
+  PitHighlight,
+  SELECTABLE_HIGHLIGHT,
+  SELECTABLE_INNER_ACCENT,
+  SELECTABLE_OUTER_GLOW,
+  SELECTABLE_HOVER_HIGHLIGHT,
+} from "../../src/three/pits/PitHighlight";
+
+describe("PitHighlight Selectable Contrast & Engine Ownership Suite", () => {
+  it("renders high-visibility warm ivory/gold outer glow, primary ring, and inner accent only for selectable pits", () => {
+    const { container, rerender } = render(
+      <PitHighlight
+        isSelectable={true}
+        isActiveDrop={false}
+        isContinuationTarget={false}
+        isCaptureTarget={false}
+        isBonusAvailable={false}
+        isHovered={false}
+      />
+    );
+
+    const group = container.querySelector('[name="pit-highlight-group"]');
+    expect(group).not.toBeNull();
+    expect(container.querySelector('[name="pit-selectable-outer-glow"]')).not.toBeNull();
+    expect(container.querySelector('[name="pit-primary-highlight-ring"]')).not.toBeNull();
+    expect(container.querySelector('[name="pit-selectable-inner-accent"]')).not.toBeNull();
+
+    // Verify high-contrast selectable colors & opacity
+    expect(SELECTABLE_HIGHLIGHT).toBe("#FFE2A3");
+    expect(SELECTABLE_OUTER_GLOW).toBe("#F5C76A");
+    expect(SELECTABLE_INNER_ACCENT).toBe("#FFF6DF");
+    expect(SELECTABLE_HOVER_HIGHLIGHT).toBe("#FFF8E1");
+
+    // Non-selectable inactive pit renders zero highlight meshes
+    rerender(
+      <PitHighlight
+        isSelectable={false}
+        isActiveDrop={false}
+        isContinuationTarget={false}
+        isCaptureTarget={false}
+        isBonusAvailable={false}
+        isHovered={false}
+      />
+    );
+    expect(container.querySelector('[name="pit-highlight-group"]')).toBeNull();
+  });
+
+  it("keeps distinct visual indicators across selectable, hovered, activeDrop, continuation, capture, and bonus", () => {
+    const capture = render(
+      <PitHighlight
+        isSelectable={false}
+        isActiveDrop={false}
+        isContinuationTarget={false}
+        isCaptureTarget={true}
+        isBonusAvailable={false}
+        isHovered={false}
+      />
+    );
+    expect(capture.container.querySelector('[name="pit-selectable-outer-glow"]')).toBeNull();
+    expect(capture.container.querySelector('[name="pit-primary-highlight-ring"]')).not.toBeNull();
+    capture.unmount();
+
+    const bonusAndSelectable = render(
+      <PitHighlight
+        isSelectable={true}
+        isActiveDrop={false}
+        isContinuationTarget={false}
+        isCaptureTarget={false}
+        isBonusAvailable={true}
+        isHovered={false}
+      />
+    );
+    // Preserves BOTH interactive outer glow AND bonus antique-brass inner rim
+    expect(bonusAndSelectable.container.querySelector('[name="pit-selectable-outer-glow"]')).not.toBeNull();
+    expect(bonusAndSelectable.container.querySelector('[name="pit-bonus-inner-accent"]')).not.toBeNull();
+    bonusAndSelectable.unmount();
+
+    const hovered = render(
+      <PitHighlight
+        isSelectable={true}
+        isActiveDrop={false}
+        isContinuationTarget={false}
+        isCaptureTarget={false}
+        isBonusAvailable={false}
+        isHovered={true}
+      />
+    );
+    const hoverMat = hovered.container.querySelector('[name="pit-primary-highlight-ring"] meshbasicmaterial');
+    expect(hoverMat).not.toBeNull();
+    expect(new THREE.Color(SELECTABLE_HOVER_HIGHLIGHT).getHexString()).not.toBe(
+      new THREE.Color(SELECTABLE_HIGHLIGHT).getHexString()
+    );
+    hovered.unmount();
+  });
+
+  it("suppresses selectable highlights on closed pits, illegal empty pits, and when isInteractable is false", () => {
+    const onSelect = vi.fn();
+    const onClaim = vi.fn();
+
+    const { container, rerender } = render(
+      <Pit3D
+        pitState={makePitState({ pitId: 0, isSelectable: true, seeds: 5 })}
+        playerCount={2}
+        onSelectPit={onSelect}
+        onClaimBonus={onClaim}
+        isInteractable={false}
+      />
+    );
+    // Locked interaction suppresses selectable highlight
+    expect(container.querySelector('[name="pit-highlight-group"]')).toBeNull();
+
+    // Closed pit suppresses selectable highlight even if engine list somehow stale
+    rerender(
+      <Pit3D
+        pitState={makePitState({ pitId: 0, isSelectable: true, status: "CLOSED", seeds: 0 })}
+        playerCount={2}
+        onSelectPit={onSelect}
+        onClaimBonus={onClaim}
+        isInteractable={true}
+      />
+    );
+    expect(container.querySelector('[name="pit-highlight-group"]')).toBeNull();
+  });
+
+  it("maps engine selectablePits strictly to current player's legal non-empty open pits across 2P-6P", () => {
+    for (const playerCount of [2, 3, 4, 5, 6] as const) {
+      const state = createInitialGame("PLAYER_1", "local", null, "PLAYER_2", playerCount);
+      state.currentPlayer = playerCount >= 3 ? "PLAYER_3" : "PLAYER_2";
+      // Empty one owned pit & close one owned pit for active player
+      const ownPits = state.pits.filter((p) => p.owner === state.currentPlayer);
+      ownPits[0]!.seeds = 0;
+      if (ownPits[1]) {
+        ownPits[1]!.status = "CLOSED";
+        ownPits[1]!.seeds = 0;
+      }
+
+      const legalIds = getSelectablePits(state);
+      const visual = mapEngineToVisualState({
+        gameState: state,
+        selectablePits: legalIds,
+      });
+
+      for (const vp of visual.pits) {
+        if (legalIds.includes(vp.pitId)) {
+          expect(vp.owner).toBe(state.currentPlayer);
+          expect(vp.status).toBe("OPEN");
+          expect(vp.seeds).toBeGreaterThan(0);
+          expect(vp.isSelectable).toBe(true);
+        } else {
+          expect(vp.isSelectable).toBe(false);
+        }
+      }
+    }
+  });
+});

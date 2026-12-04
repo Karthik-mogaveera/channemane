@@ -74,7 +74,8 @@ describe("Who will Play first Dialog (Feature 2)", () => {
 
     // Board opens
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(BEGINNER\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "beginner");
     // Player 1 turn is active
     expect(screen.getByTestId("turn-banner")).toHaveTextContent(/Player 1's Turn/i);
   });
@@ -88,7 +89,8 @@ describe("Who will Play first Dialog (Feature 2)", () => {
 
     // Board opens
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(BEGINNER\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "beginner");
     // Player 2 (AI) turn is active
     expect(screen.getByTestId("turn-banner")).toHaveTextContent(/Player 2's Turn/i);
   });
@@ -102,7 +104,8 @@ describe("Who will Play first Dialog (Feature 2)", () => {
 
     // Board is mounted with Expert AI
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(EXPERT\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "expert");
     expect(screen.getByTestId("turn-banner")).toHaveTextContent(/Player 1's Turn/i);
   });
 
@@ -115,7 +118,8 @@ describe("Who will Play first Dialog (Feature 2)", () => {
 
     // Board is mounted with Master AI and AI as opening player
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(MASTER\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "master");
     expect(screen.getByTestId("turn-banner")).toHaveTextContent(/Player 2's Turn/i);
   });
 
@@ -128,7 +132,8 @@ describe("Who will Play first Dialog (Feature 2)", () => {
     // Directly opens board, never opens first-player dialog
     expect(screen.queryByTestId("first-player-modal")).not.toBeInTheDocument();
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 2P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "local");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "2");
   });
 
   it("Test 9: Back button in 'Who will Play first' dialog returns to difficulty select", () => {

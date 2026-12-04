@@ -18,14 +18,14 @@ describe("TASK-10: Round-Ending Detection (Sections 32-37, 46)", () => {
   it("Test A: should end round when board total is 3 seeds", () => {
     const game = setupCustomBoard([1, 1, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0]);
     expect(shouldEndRound(game)).toBe(true);
-    expect(getRoundEndReason(game)).toBe("FEWER_THAN_4_BOARD_SEEDS");
+    expect(getRoundEndReason(game)).toBe("BELOW_PLAYER_COUNT_BOARD_SEED_THRESHOLD");
   });
 
   // Section 46 Test B: Board = 2 -> ROUND END
   it("Test B: should end round when board total is 2 seeds", () => {
     const game = setupCustomBoard([1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0]);
     expect(shouldEndRound(game)).toBe(true);
-    expect(getRoundEndReason(game)).toBe("FEWER_THAN_4_BOARD_SEEDS");
+    expect(getRoundEndReason(game)).toBe("BELOW_PLAYER_COUNT_BOARD_SEED_THRESHOLD");
   });
 
   // Section 46 Test C: Board = 1 -> ROUND END

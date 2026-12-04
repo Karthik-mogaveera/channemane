@@ -198,7 +198,7 @@ export interface BoardCameraProps {
 }
 
 export const BoardCamera: React.FC<BoardCameraProps> = ({
-  mode = "SIDE",
+  mode = "TOP",
   playerCount = 2,
 }) => {
   const { camera, size } = useThree();

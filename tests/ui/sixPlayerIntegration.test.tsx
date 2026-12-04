@@ -34,7 +34,8 @@ describe("6-Player UI Integration and Gameplay Flow Suite", () => {
 
     // Verify 6-Player Board is mounted
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 6P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "6");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "local");
 
     // Verify all 6 player cards
     expect(screen.getByTestId("player-card-1")).toBeInTheDocument();
@@ -91,11 +92,17 @@ describe("6-Player UI Integration and Gameplay Flow Suite", () => {
     act(() => {
       fireEvent.click(screen.getByTestId("player-count-btn-6"));
     });
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 6P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "6");
 
-    // Return to main menu
+    // Return to main menu via hamburger menu + exit confirmation
     act(() => {
-      fireEvent.click(screen.getByTestId("main-menu-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
     expect(screen.getByTestId("main-menu")).toBeInTheDocument();
 
@@ -106,7 +113,7 @@ describe("6-Player UI Integration and Gameplay Flow Suite", () => {
     act(() => {
       fireEvent.click(screen.getByTestId("player-count-btn-2"));
     });
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 2P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "2");
     expect(screen.queryByTestId("player-card-6")).not.toBeInTheDocument();
   });
 });

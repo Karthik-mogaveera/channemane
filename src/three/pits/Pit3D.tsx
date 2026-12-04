@@ -342,12 +342,12 @@ export const Pit3D: React.FC<Pit3DProps> = React.memo(({
 
       {/* Interaction Highlight Ring */}
       <PitHighlight
-        isSelectable={pitState.isSelectable}
-        isActiveDrop={pitState.isActiveDrop}
-        isContinuationTarget={pitState.isContinuationTarget}
-        isCaptureTarget={pitState.isCaptureTarget}
+        isSelectable={!isClosed && isInteractable && pitState.isSelectable}
+        isActiveDrop={!isClosed && pitState.isActiveDrop}
+        isContinuationTarget={!isClosed && isInteractable && pitState.isContinuationTarget}
+        isCaptureTarget={!isClosed && isInteractable && pitState.isCaptureTarget}
         isBonusAvailable={hasBonus}
-        isHovered={isHovered && canActPrimary}
+        isHovered={!isClosed && isHovered && canActPrimary}
         holdProgress={holdProgress}
       />
 

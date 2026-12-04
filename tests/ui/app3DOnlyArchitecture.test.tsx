@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { App } from "../../src/App";
-import { Header } from "../../src/ui/components/Header";
+import { GameMenu } from "../../src/ui/components/GameMenu";
 import { createInitialGame } from "../../src/engine/board";
 
 const mockCamera = new THREE.PerspectiveCamera(38, 2.4, 0.1, 1000);
@@ -108,7 +108,7 @@ describe("3D-Only Board Architecture Suite", () => {
     const initialState = createInitialGame("PLAYER_1", "local");
     initialState.pits[0]!.seeds = 0;
     initialState.pits[1]!.seeds = 6;
-    initialState.players.player1.roundWins = 2;
+    initialState.players.player1.storage = 4;
 
     render(
       <App
@@ -120,31 +120,30 @@ describe("3D-Only Board Architecture Suite", () => {
 
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
     expect(screen.getByTestId("camera-mode-selector")).toBeInTheDocument();
+    expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("player-card-1")).toHaveClass("active");
     expect(screen.queryByTestId("channemane-board")).not.toBeInTheDocument();
     expect(screen.queryByTestId("view-toggle-btn")).not.toBeInTheDocument();
-    expect(screen.getByTestId("p1-wins-count")).toHaveTextContent("2");
+    expect(screen.getByTestId("player-storage-1")).toHaveTextContent("4");
   });
 
-  it("renders Header action controls without any 2D/3D view switcher button", () => {
+  it("renders GameMenu action controls (Sound, Rules, New Game, Exit) without any 2D/3D switcher", () => {
     render(
-      <Header
-        onRestart={vi.fn()}
-        onOpenRules={vi.fn()}
-        animationSettings={{ enabled: true, speed: "SLOW", stepDelayMs: 450 }}
-        onToggleAnimation={vi.fn()}
-        onReturnToMenu={vi.fn()}
-        gameMode="local"
-        playerCount={2}
+      <GameMenu
         isMuted={false}
         onToggleAudio={vi.fn()}
+        onOpenRules={vi.fn()}
+        onRequestNewGame={vi.fn()}
+        onRequestExit={vi.fn()}
       />
     );
 
-    expect(screen.getByTestId("main-menu-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("audio-toggle-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("toggle-animation-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("rules-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("restart-btn")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("game-menu-btn"));
+    expect(screen.getByTestId("menu-item-sound")).toBeInTheDocument();
+    expect(screen.getByTestId("menu-item-rules")).toBeInTheDocument();
+    expect(screen.getByTestId("menu-item-new-game")).toBeInTheDocument();
+    expect(screen.getByTestId("menu-item-exit")).toBeInTheDocument();
     expect(screen.queryByTestId("view-toggle-btn")).not.toBeInTheDocument();
   });
 
@@ -161,15 +160,16 @@ describe("3D-Only Board Architecture Suite", () => {
 
       expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
       expect(screen.queryByTestId("channemane-board")).not.toBeInTheDocument();
-
-      fireEvent.click(screen.getByTestId("camera-mode-top"));
       expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
+
+      fireEvent.click(screen.getByTestId("camera-mode-side"));
+      expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
 
       fireEvent.click(screen.getByTestId("camera-mode-orbit"));
       expect(screen.getByTestId("camera-mode-orbit")).toHaveAttribute("aria-pressed", "true");
 
-      fireEvent.click(screen.getByTestId("camera-mode-side"));
-      expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByTestId("camera-mode-top"));
+      expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
 
       expect(screen.getByTestId(`player-card-${count}`)).toBeInTheDocument();
       unmount();

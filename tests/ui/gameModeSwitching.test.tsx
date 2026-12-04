@@ -55,7 +55,13 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
    */
   function returnToMainMenu() {
     act(() => {
-      fireEvent.click(screen.getByTestId("main-menu-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
   }
 
@@ -85,8 +91,9 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     expect(screen.getByTestId("storage-player2")).toBeInTheDocument();
     expect(screen.getByTestId("storage-player3")).toBeInTheDocument();
 
-    // Verify mode tag reflects 3 players
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent("LOCAL 3P");
+    // Verify mode reflects 3 players
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "local");
 
     // Step 2: Return to Main Menu
     returnToMainMenu();
@@ -111,8 +118,8 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     expect(screen.getByTestId("storage-player2")).toBeInTheDocument();
     expect(screen.queryByTestId("storage-player3")).not.toBeInTheDocument();
 
-    // Mode tag reflects AI
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI/);
+    // Mode reflects AI
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
   });
 
   /**
@@ -137,7 +144,7 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     expect(screen.getByTestId("storage-player1")).toBeInTheDocument();
     expect(screen.getByTestId("storage-player2")).toBeInTheDocument();
     expect(screen.queryByTestId("storage-player3")).not.toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI/);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
 
     // Step 2: Return to Main Menu
     returnToMainMenu();
@@ -156,7 +163,7 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     expect(screen.getByTestId("storage-player1")).toBeInTheDocument();
     expect(screen.getByTestId("storage-player2")).toBeInTheDocument();
     expect(screen.getByTestId("storage-player3")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent("LOCAL 3P");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
   });
 
   /**
@@ -171,7 +178,7 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     startThreePlayerGame();
     expect(screen.getByTestId("storage-player3")).toBeInTheDocument();
     expect(screen.getByTestId("pit-14")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent("LOCAL 3P");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
 
     // Return to Menu
     returnToMainMenu();
@@ -181,7 +188,7 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     expect(screen.queryByTestId("storage-player3")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pit-14")).not.toBeInTheDocument();
     expect(screen.getByTestId("pit-13")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI/);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
 
     // Return to Menu
     returnToMainMenu();
@@ -190,7 +197,7 @@ describe("Regression Suite: Mode Switching State Isolation (Tests A, B, C, D)", 
     startThreePlayerGame();
     expect(screen.getByTestId("storage-player3")).toBeInTheDocument();
     expect(screen.getByTestId("pit-14")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent("LOCAL 3P");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
   });
 
   /**

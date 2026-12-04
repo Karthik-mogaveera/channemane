@@ -16,14 +16,13 @@ describe("App Integration with Channemane Engine", () => {
     vi.useRealTimers();
   });
 
-  it("renders full game UI with 14 pits, single storage bowls, and controls", () => {
+  it("renders full game UI with 14 pits, single storage bowls, and bottom controls", () => {
     render(<App initialScreen="GAME" />);
 
-    // Branding and header
-    expect(screen.getByText(/CHANNEMANE/)).toBeInTheDocument();
-    expect(screen.getByTestId("restart-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("rules-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("toggle-animation-btn")).toBeInTheDocument();
+    // Message bar, camera selector & hamburger menu
+    expect(screen.getByTestId("game-screen-layout")).toBeInTheDocument();
+    expect(screen.getByTestId("camera-mode-selector")).toBeInTheDocument();
+    expect(screen.getByTestId("game-menu-btn")).toBeInTheDocument();
 
     // Turn banner
     expect(screen.getByTestId("turn-indicator")).toHaveTextContent("PLAYER 1'S TURN");
@@ -39,7 +38,9 @@ describe("App Integration with Channemane Engine", () => {
       expect(screen.queryByTestId(`pit-count-${i}`)).not.toBeInTheDocument();
     }
 
-    // Single storage display per player (Issue 7)
+    // Player profiles & storage counts start at 0
+    expect(screen.getByTestId("player-storage-1")).toHaveTextContent("0");
+    expect(screen.getByTestId("player-storage-2")).toHaveTextContent("0");
     expect(screen.getByTestId("storage-player1")).toBeInTheDocument();
     expect(screen.getByTestId("storage-player2")).toBeInTheDocument();
     expect(screen.getByTestId("p1-captured-count")).toHaveTextContent("0");
@@ -121,33 +122,28 @@ describe("App Integration with Channemane Engine", () => {
     );
   });
 
-  it("toggles between Slow Mode and Fast Mode (Issue 3)", () => {
+  it("opens GameMenu with exact Sound, Rules, New Game, Exit items and closes cleanly", () => {
     render(<App initialScreen="GAME" />);
 
-    const toggleBtn = screen.getByTestId("toggle-animation-btn");
-    // Default is Slow Mode (450ms)
-    expect(toggleBtn).toHaveTextContent("🎬 Slow Mode");
-
-    // Click to toggle to Fast Mode (140ms)
-    act(() => {
-      fireEvent.click(toggleBtn);
-    });
-    expect(toggleBtn).toHaveTextContent("⚡ Fast Mode");
-
-    // Click to toggle back to Slow Mode
-    act(() => {
-      fireEvent.click(toggleBtn);
-    });
-    expect(toggleBtn).toHaveTextContent("🎬 Slow Mode");
+    fireEvent.click(screen.getByTestId("game-menu-btn"));
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(4);
+    expect(screen.getByTestId("menu-item-sound")).toHaveTextContent(/Sound/i);
+    expect(screen.getByTestId("menu-item-rules")).toHaveTextContent(/Rules/i);
+    expect(screen.getByTestId("menu-item-new-game")).toHaveTextContent(/New Game/i);
+    expect(screen.getByTestId("menu-item-exit")).toHaveTextContent(/Exit/i);
   });
 
-  it("opens and closes the Rules modal", () => {
+  it("opens and closes the Rules modal from hamburger menu", () => {
     render(<App initialScreen="GAME" />);
 
     expect(screen.queryByTestId("rules-modal")).not.toBeInTheDocument();
 
     act(() => {
-      fireEvent.click(screen.getByTestId("rules-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-rules"));
     });
     expect(screen.getByTestId("rules-modal")).toBeInTheDocument();
 
@@ -157,7 +153,7 @@ describe("App Integration with Channemane Engine", () => {
     expect(screen.queryByTestId("rules-modal")).not.toBeInTheDocument();
   });
 
-  it("resets the board when New Game is clicked", () => {
+  it("asks for confirmation before resetting match via New Game menu option", () => {
     render(<App initialScreen="GAME" />);
 
     // Advance past initial turn notification popup
@@ -170,11 +166,32 @@ describe("App Integration with Channemane Engine", () => {
       fireEvent.click(screen.getByTestId("pit-0"));
       vi.runAllTimers();
     });
-    expect(screen.getByTestId("pit-0").getAttribute("data-seeds")).not.toBe("5");
+    const modifiedSeeds = screen.getByTestId("pit-0").getAttribute("data-seeds");
+    expect(modifiedSeeds).not.toBe("5");
 
-    // Reset game
+    // Open New Game confirmation & cancel first: match state MUST NOT reset
     act(() => {
-      fireEvent.click(screen.getByTestId("restart-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-new-game"));
+    });
+    expect(screen.getByTestId("confirm-new-game-modal")).toBeInTheDocument();
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-new-game-cancel"));
+    });
+    expect(screen.queryByTestId("confirm-new-game-modal")).not.toBeInTheDocument();
+    expect(screen.getByTestId("pit-0")).toHaveAttribute("data-seeds", modifiedSeeds);
+
+    // Open New Game confirmation & confirm: board resets cleanly
+    act(() => {
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-new-game"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-new-game-confirm"));
     });
 
     // Verify P0 is restored back to 5 seeds and Player 1 turn restored

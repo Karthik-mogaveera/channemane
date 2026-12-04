@@ -28,8 +28,9 @@ export const BONUS_EXPIRATION_THRESHOLD = 5;
 export const BONUS_CLAIM_SEEDS = 4;
 
 /**
- * Minimum board seeds required for a round to continue.
- * If total seeds on board < 4, the round ends.
+ * Baseline minimum board seeds required for a round to continue in 2–4 player modes.
+ * Use `getRoundEndThreshold(state)` in `roundEnd.ts` for authoritative evaluation
+ * across 2–6 player matches (4 for 2–4P, 5 for 5P, 6 for 6P).
  */
 export const MIN_SEEDS_FOR_ROUND_CONTINUATION = 4;
 

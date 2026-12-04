@@ -252,10 +252,15 @@ describe("Beginner AI UI & Turn Orchestration Integration (Sections 12.D & 12.E)
 
     expect(screen.getByTestId("turn-banner")).toHaveTextContent("PLAYER 2'S TURN");
 
-    // Click Return to Menu
-    const menuBtn = screen.getByTestId("main-menu-btn");
+    // Click Return to Menu via hamburger menu + exit confirmation
     await act(async () => {
-      fireEvent.click(menuBtn);
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
 
     // Should be on Main Menu

@@ -35,7 +35,7 @@ const CAMERA_MODE_OPTIONS: readonly CameraModeOption[] = [
   },
   {
     mode: "ORBIT",
-    label: "360°",
+    label: "360",
     testId: "camera-mode-orbit",
     ariaLabel: "360 degree orbit camera view",
   },

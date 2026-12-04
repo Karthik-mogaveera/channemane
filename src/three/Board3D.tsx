@@ -45,6 +45,9 @@ export interface Board3DProps {
   claimableBonuses?: number[];
   interactionState?: InteractionState;
   animationSpeed?: "SLOW" | "FAST";
+  cameraMode?: BoardCameraMode;
+  onCameraModeChange?: (mode: BoardCameraMode) => void;
+  showControls?: boolean;
   onSelectPit: (pitId: number) => void;
   onConfirmContinuation?: (pitId: number) => void;
   onConfirmCapture?: (pitId: number) => void;
@@ -149,6 +152,9 @@ export const Board3D: React.FC<Board3DProps> = ({
   claimableBonuses = [],
   interactionState = "WAITING_FOR_START",
   animationSpeed = "FAST",
+  cameraMode: controlledCameraMode,
+  onCameraModeChange,
+  showControls = true,
   onSelectPit,
   onConfirmContinuation,
   onConfirmCapture,
@@ -158,7 +164,18 @@ export const Board3D: React.FC<Board3DProps> = ({
 }) => {
   const [hasWebGL, setHasWebGL] = useState<boolean>(true);
   const [contextLost, setContextLost] = useState<boolean>(false);
-  const [cameraMode, setCameraMode] = useState<BoardCameraMode>("SIDE");
+  const [internalCameraMode, setInternalCameraMode] = useState<BoardCameraMode>("TOP");
+  const cameraMode = controlledCameraMode ?? internalCameraMode;
+  const setCameraMode = useCallback(
+    (nextMode: BoardCameraMode) => {
+      if (onCameraModeChange) {
+        onCameraModeChange(nextMode);
+      } else {
+        setInternalCameraMode(nextMode);
+      }
+    },
+    [onCameraModeChange]
+  );
   const [snapshot, setSnapshot] = useState<CoordinatorVisualSnapshot>(EMPTY_SNAPSHOT);
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const canvasDragRef = useRef<{
@@ -337,19 +354,22 @@ export const Board3D: React.FC<Board3DProps> = ({
 
   return (
     <div
-      className={`board-3d-viewport relative w-full h-full min-h-[420px] select-none ${className}`}
+      className={`board-3d-viewport relative w-full h-full select-none ${className}`.trim()}
       data-testid="channemane-board-3d"
+      data-camera-mode={cameraMode}
     >
-      {/* Compact Warm Ivory Camera Controls Strip (Never Covers Playable Board) */}
-      <div className="board-3d-controls-bar" data-testid="board-3d-controls-bar">
-        <div className="board-3d-controls-group">
-          <span className="board-3d-controls-label">View</span>
-          <CameraModeSelector value={cameraMode} onChange={setCameraMode} />
+      {/* Compact Warm Ivory Camera Controls Strip (Shown standalone; hosted in bottom bar inside GameScreenLayout) */}
+      {showControls && (
+        <div className="board-3d-controls-bar" data-testid="board-3d-controls-bar">
+          <div className="board-3d-controls-group">
+            <span className="board-3d-controls-label">View</span>
+            <CameraModeSelector value={cameraMode} onChange={setCameraMode} />
+          </div>
+          <span className="board-3d-controls-hint" aria-hidden="true">
+            {cameraHint}
+          </span>
         </div>
-        <span className="board-3d-controls-hint" aria-hidden="true">
-          {cameraHint}
-        </span>
-      </div>
+      )}
 
       {/* Single 3D WebGL Viewport Container with Touch-Action Protection */}
       <div
@@ -362,7 +382,7 @@ export const Board3D: React.FC<Board3DProps> = ({
         onContextMenu={(e) => e.preventDefault()}
       >
         <Canvas
-          camera={{ position: [0, 12, 10], fov: CAMERA_FOV_DEG }}
+          camera={{ position: [0, 14, 0.001], fov: CAMERA_FOV_DEG }}
           gl={{
             antialias: DEFAULT_GRAPHICS_SETTINGS.antialias,
             toneMapping: THREE.ACESFilmicToneMapping,

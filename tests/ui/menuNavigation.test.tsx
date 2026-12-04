@@ -113,8 +113,9 @@ describe("Main Menu & Game Mode Navigation Flow", () => {
     expect(screen.queryByTestId("main-menu")).not.toBeInTheDocument();
     expect(screen.queryByTestId("difficulty-select")).not.toBeInTheDocument();
 
-    // Tag displays AI (BEGINNER)
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(BEGINNER\)/i);
+    // Mode metadata reflects AI (BEGINNER)
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "beginner");
 
     // Initial board state is valid
     for (let i = 0; i < 14; i++) {
@@ -143,7 +144,8 @@ describe("Main Menu & Game Mode Navigation Flow", () => {
 
     // Expert AI game is launched
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(EXPERT\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "expert");
   });
 
   it("Scenario 7: Selecting Master difficulty displays First Player modal and launches Master AI game", () => {
@@ -167,7 +169,8 @@ describe("Main Menu & Game Mode Navigation Flow", () => {
 
     // Master launches cleanly
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(MASTER\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "master");
   });
 
   it("Scenario 8: Clicking 'Local Multiplayer' opens player selection, and choosing '2 Players' opens board", () => {
@@ -193,8 +196,9 @@ describe("Main Menu & Game Mode Navigation Flow", () => {
     expect(screen.queryByTestId("multiplayer-select")).not.toBeInTheDocument();
     expect(screen.queryByTestId("main-menu")).not.toBeInTheDocument();
 
-    // Tag shows LOCAL 2P
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 2P/i);
+    // Mode reflects LOCAL 2P
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "local");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "2");
   });
 
   it("Scenario 9: Clicking 'Rules' on main menu displays rules modal and Back returns to main menu", () => {
@@ -244,9 +248,15 @@ describe("Main Menu & Game Mode Navigation Flow", () => {
     });
     expect(screen.getByTestId("pit-0").getAttribute("data-seeds")).not.toBe("5");
 
-    // Click Menu button in Header
+    // Open hamburger menu -> Exit -> Confirm exit back to Main Menu
     act(() => {
-      fireEvent.click(screen.getByTestId("main-menu-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
 
     // User is back on Main Menu

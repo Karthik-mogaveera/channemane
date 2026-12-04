@@ -183,7 +183,8 @@ describe("Expert AI UI & Turn Orchestration Integration", () => {
 
     // Game is mounted with Master AI
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(MASTER\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "master");
   });
 
   it("Restarting or returning to menu invalidates pending AI searches cleanly", async () => {
@@ -199,10 +200,15 @@ describe("Expert AI UI & Turn Orchestration Integration", () => {
       />
     );
 
-    // Click Menu button to exit back to Main Menu
-    const menuButton = screen.getByTestId("main-menu-btn");
+    // Open hamburger menu -> Exit -> Confirm
     await act(async () => {
-      fireEvent.click(menuButton);
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
 
     // Verify Main Menu is shown

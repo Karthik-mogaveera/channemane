@@ -15,6 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { CameraModeSelector } from "../../src/ui/components/CameraModeSelector";
 import { Pit3D } from "../../src/three/pits/Pit3D";
 import { App } from "../../src/App";
+import { BoardCamera, getCameraPoseForMode } from "../../src/three/scene/BoardCamera";
 import { createInitialGame } from "../../src/engine/board";
 import type { VisualPitState } from "../../src/adapters/engineToVisualState";
 
@@ -117,7 +118,7 @@ describe("3D Camera Mode Selector & Interaction Suite", () => {
 
     expect(sideBtn).toHaveTextContent("Side");
     expect(topBtn).toHaveTextContent("Top");
-    expect(orbitBtn).toHaveTextContent("360°");
+    expect(orbitBtn).toHaveTextContent("360");
 
     expect(sideBtn).toHaveAttribute("aria-pressed", "true");
     expect(topBtn).toHaveAttribute("aria-pressed", "false");
@@ -159,21 +160,24 @@ describe("3D Camera Mode Selector & Interaction Suite", () => {
     expect(screen.queryByTestId("view-toggle-btn")).not.toBeInTheDocument();
 
     expect(screen.getByTestId("camera-mode-selector")).toBeInTheDocument();
-    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
-
-    // Switch camera modes Top -> 360° -> Side cleanly
-    fireEvent.click(screen.getByTestId("camera-mode-top"));
     expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("camera-mode-orbit")).toHaveAttribute("aria-pressed", "false");
+
+    // Switch camera modes Side -> 360 -> Top cleanly without remounting Canvas
+    fireEvent.click(screen.getByTestId("camera-mode-side"));
+    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(screen.getByTestId("camera-mode-orbit"));
     expect(screen.getByTestId("camera-mode-orbit")).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByTestId("camera-mode-side"));
-    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("camera-mode-top"));
+    expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
 
     // Game state remains untouched across camera mode transitions
     expect(screen.getByTestId("turn-status-text")).toHaveTextContent("PLAYER 1'S TURN");
-    expect(screen.getByTestId("p1-wins-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("player-storage-1")).toHaveTextContent("4");
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
   });
 
@@ -226,5 +230,51 @@ describe("3D Camera Mode Selector & Interaction Suite", () => {
     fireEvent.click(hitbox, { clientX: 142, clientY: 141 });
     expect(onSelectPit).toHaveBeenCalledTimes(1);
     expect(onSelectPit).toHaveBeenCalledWith(2);
+  });
+
+  it("defaults BoardCamera component mode prop to TOP and snaps camera to overhead pose on mount", () => {
+    mockCamera.position.set(1, 2, 3);
+    render(<BoardCamera playerCount={2} />);
+
+    const expectedTopPose = getCameraPoseForMode("TOP", 2, 1200 / 500);
+    expect(mockCamera.position.x).toBeCloseTo(expectedTopPose.position[0], 5);
+    expect(mockCamera.position.y).toBeCloseTo(expectedTopPose.position[1], 5);
+    expect(mockCamera.position.z).toBeCloseTo(expectedTopPose.position[2], 5);
+  });
+
+  it("preserves user-selected camera mode across round settlement and transition to next round", () => {
+    const settlementState = createInitialGame("PLAYER_1", "local");
+    settlementState.phase = "ROUND_SETTLEMENT";
+    settlementState.turnPhase = "TURN_END";
+    settlementState.round = 1;
+    settlementState.roundWinner = "PLAYER_1";
+    for (const pit of settlementState.pits) {
+      pit.seeds = 0;
+      pit.bonusAvailable = false;
+    }
+    settlementState.players.player1.storage = 40;
+    settlementState.players.player1.roundCaptured = 40;
+    settlementState.players.player2.storage = 30;
+    settlementState.players.player2.roundCaptured = 30;
+
+    render(
+      <App
+        initialScreen="GAME"
+        initialGameMode="local"
+        initialGameState={settlementState}
+      />
+    );
+
+    expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
+
+    // Player switches to Side camera before advancing to Round 2
+    fireEvent.click(screen.getByTestId("camera-mode-side"));
+    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByTestId("start-next-round-btn"));
+
+    expect(screen.getByTestId("round-indicator")).toHaveTextContent("Round 2");
+    expect(screen.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "false");
   });
 });

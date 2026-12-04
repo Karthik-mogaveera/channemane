@@ -114,7 +114,8 @@ describe("Local Multiplayer Player Count Selection", () => {
     // Directly on game board with LOCAL 2P mode
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
     expect(screen.queryByTestId("multiplayer-select")).not.toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 2P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "2");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "local");
 
     // Initial board setup: 14 pits, Player 1 turn, 5 seeds in Pit 0
     expect(screen.getByTestId("pit-0")).toHaveAttribute("data-seeds", "5");
@@ -168,7 +169,7 @@ describe("Local Multiplayer Player Count Selection", () => {
     // Directly on game board with 4-Player Board
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
     expect(screen.queryByTestId("multiplayer-select")).not.toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 4P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "4");
 
     // Verify 4 player cards and 16 pits
     expect(screen.getByTestId("player-card-1")).toBeInTheDocument();
@@ -193,7 +194,7 @@ describe("Local Multiplayer Player Count Selection", () => {
     // Directly on game board with 5-Player Board
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
     expect(screen.queryByTestId("multiplayer-select")).not.toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 5P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "5");
 
     // Verify 5 player cards and 20 pits
     expect(screen.getByTestId("player-card-1")).toBeInTheDocument();
@@ -219,7 +220,7 @@ describe("Local Multiplayer Player Count Selection", () => {
     // Directly on game board with 6-Player Board
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
     expect(screen.queryByTestId("multiplayer-select")).not.toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 6P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "6");
 
     // Verify 6 player cards and 24 pits
     expect(screen.getByTestId("player-card-1")).toBeInTheDocument();

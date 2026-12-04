@@ -157,9 +157,15 @@ describe("Turn-Start Notifications (Feature 3)", () => {
 
     expect(screen.getByTestId("turn-notification-popup")).toBeInTheDocument();
 
-    // Click Restart button in header (data-testid="restart-btn")
+    // Open hamburger menu -> New Game -> Confirm restart
     act(() => {
-      fireEvent.click(screen.getByTestId("restart-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-new-game"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-new-game-confirm"));
     });
 
     // Fresh game has notification for turn 1

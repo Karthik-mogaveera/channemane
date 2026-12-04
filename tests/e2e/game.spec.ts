@@ -98,7 +98,7 @@ async function clickPit3D(
   pitId: number,
   options: { mode?: CameraMode; playerCount?: PlayerCount } = {}
 ) {
-  const mode = options.mode ?? "SIDE";
+  const mode = options.mode ?? "TOP";
   const playerCount = options.playerCount ?? 2;
   const world = playerCount === 3 ? PIT_COORDS_3P[pitId] : PIT_COORDS_2P[pitId];
   if (!world) throw new Error(`No 3D coordinate defined for pit ${pitId} (${playerCount}P)`);
@@ -143,35 +143,38 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
   test("Positive 1: Game loads directly into 3D board with WebGL canvas, camera controls, and zero 2D legacy elements", async ({
     page,
   }) => {
-    await expect(page.getByRole("banner")).toContainText("CHANNEMANE");
+    await expect(page.getByTestId("game-screen-layout")).toBeVisible();
     await expect(page.getByTestId("turn-indicator")).toContainText("PLAYER 1'S TURN");
     await expect(page.getByTestId("round-indicator")).toContainText("Round 1");
 
-    // 3D-only board guarantees: 3D container + WebGL canvas + camera selector; zero 2D board or toggle
+    // 3D-only board guarantees: 3D container + WebGL canvas + camera selector + hamburger menu; zero 2D board or toggle
     await expect(page.getByTestId("channemane-board-3d")).toBeVisible();
     await expect(page.getByTestId("channemane-board")).toHaveCount(0);
     await expect(page.getByTestId("view-toggle-btn")).toHaveCount(0);
     await expect(page.locator('[data-testid^="pit-count-"]')).toHaveCount(0);
 
-    await expect(page.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("camera-mode-orbit")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("game-menu-btn")).toBeVisible();
 
     const p1Card = page.getByTestId("player-card-1");
     const p2Card = page.getByTestId("player-card-2");
-    await expect(p1Card).toContainText("Round Wins:");
-    await expect(p1Card).not.toContainText("Captured:");
-    await expect(p2Card).toContainText("Round Wins:");
+    await expect(p1Card).toHaveClass(/active/);
+    await expect(page.getByTestId("player-turn-badge-1")).toHaveText("YOUR TURN");
+    await expect(page.getByTestId("player-storage-1")).toHaveText("0");
+    await expect(page.getByTestId("player-storage-2")).toHaveText("0");
+    await expect(p2Card).not.toHaveClass(/active/);
   });
 
-  test("Positive 2: Camera modes switch cleanly (Side -> Top -> 360° Orbit -> Side) without resetting turn", async ({
+  test("Positive 2: Camera modes switch cleanly (Top -> Side -> 360 Orbit -> Top) without resetting turn", async ({
     page,
   }) => {
     const canvas = page.locator('[data-testid="board-3d-canvas-stage"] canvas');
 
-    await page.getByTestId("camera-mode-top").click();
-    await expect(page.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "false");
+    await page.getByTestId("camera-mode-side").click();
+    await expect(page.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "false");
 
     await page.getByTestId("camera-mode-orbit").click();
     await expect(page.getByTestId("camera-mode-orbit")).toHaveAttribute("aria-pressed", "true");
@@ -183,8 +186,8 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     await page.mouse.move(box.x + box.width * 0.65, box.y + box.height * 0.45, { steps: 6 });
     await page.mouse.up();
 
-    await page.getByTestId("camera-mode-side").click();
-    await expect(page.getByTestId("camera-mode-side")).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("camera-mode-top").click();
+    await expect(page.getByTestId("camera-mode-top")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("turn-indicator")).toContainText("PLAYER 1'S TURN");
     await expect(canvas).toBeVisible();
   });
@@ -192,22 +195,18 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
   test("Positive 3: Clicking a 3D pit on WebGL canvas starts sowing, pauses for continuation, and resumes on confirmation", async ({
     page,
   }) => {
-    // Enable Fast Mode for rapid animated stepping
-    await page.getByTestId("toggle-animation-btn").click();
-    await expect(page.getByTestId("toggle-animation-btn")).toContainText("Fast Mode");
-
-    // Click P0 via 3D raycast projection in default SIDE view
-    await clickPit3D(page, 0, { mode: "SIDE", playerCount: 2 });
+    // Click P0 via 3D raycast projection in default TOP view
+    await clickPit3D(page, 0, { mode: "TOP", playerCount: 2 });
 
     // Prompts for continuation on Pit 6
     const turnIndicator = page.getByTestId("turn-indicator");
     await expect(turnIndicator).toContainText(
       "Choose the highlighted pit to continue sowing.",
-      { timeout: 10000 }
+      { timeout: 20000 }
     );
 
-    // Confirm continuation by clicking projected 3D Pit 6
-    await clickPit3D(page, 6, { mode: "SIDE", playerCount: 2 });
+    // Confirm continuation by clicking projected 3D Pit 6 in default TOP view
+    await clickPit3D(page, 6, { mode: "TOP", playerCount: 2 });
 
     // Sowing resumes (moves past continuation wait to sowing / next prompt / Player 2 turn)
     await expect(turnIndicator).not.toHaveText("Choose the highlighted pit to continue sowing.", {
@@ -215,10 +214,11 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     });
   });
 
-  test("Positive 4: Rules dialog opens, displays current Channemane rules, and closes cleanly", async ({
+  test("Positive 4: Rules dialog opens from hamburger menu, displays current Channemane rules, and closes cleanly", async ({
     page,
   }) => {
-    await page.getByTestId("rules-btn").click();
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-rules").click();
 
     const rulesModal = page.getByTestId("rules-modal");
     await expect(rulesModal).toBeVisible();
@@ -231,17 +231,28 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     await expect(rulesModal).not.toBeVisible();
   });
 
-  test("Positive 5: New Game button resets active 3D match back to Player 1 Round 1", async ({
+  test("Positive 5: New Game option asks confirmation before resetting active 3D match back to Player 1 Round 1", async ({
     page,
   }) => {
-    await page.getByTestId("toggle-animation-btn").click();
-    await clickPit3D(page, 0, { mode: "SIDE", playerCount: 2 });
+    await clickPit3D(page, 0, { mode: "TOP", playerCount: 2 });
     await expect(page.getByTestId("turn-indicator")).toContainText(
       "Choose the highlighted pit to continue sowing.",
-      { timeout: 10000 }
+      { timeout: 20000 }
     );
 
-    await page.getByTestId("restart-btn").click();
+    // Cancel confirmation keeps active match intact
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-new-game").click();
+    await expect(page.getByTestId("confirm-new-game-modal")).toBeVisible();
+    await page.getByTestId("confirm-new-game-cancel").click();
+    await expect(page.getByTestId("turn-indicator")).toContainText(
+      "Choose the highlighted pit to continue sowing."
+    );
+
+    // Confirm resets back to Player 1 Round 1
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-new-game").click();
+    await page.getByTestId("confirm-new-game-confirm").click();
 
     await expect(page.getByTestId("turn-indicator")).toContainText("PLAYER 1'S TURN");
     await expect(page.getByTestId("round-indicator")).toContainText("Round 1");
@@ -252,14 +263,9 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     page,
   }) => {
     // Player 2 pit 10 should be ignored during Player 1 turn
-    await clickPit3D(page, 10, { mode: "SIDE", playerCount: 2 });
+    await clickPit3D(page, 10, { mode: "TOP", playerCount: 2 });
     await page.waitForTimeout(300);
     await expect(page.getByTestId("turn-indicator")).toContainText("PLAYER 1'S TURN");
-
-    // Rapid repeated clicks on Pit 1 in TOP mode do not corrupt state
-    await page.getByTestId("camera-mode-top").click();
-    await page.waitForTimeout(700);
-    await page.getByTestId("toggle-animation-btn").click();
 
     const box = (await page.locator('[data-testid="board-3d-canvas-stage"] canvas').boundingBox())!;
     const camPos = computeCameraPosition("TOP", 2, box.width / box.height);
@@ -277,23 +283,26 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     await expect(page.getByTestId("channemane-board-3d")).toBeVisible();
   });
 
-  test("Header Audio & Speed toggles operate cleanly in the 3D UI", async ({ page }) => {
-    const speedBtn = page.getByTestId("toggle-animation-btn");
-    await expect(speedBtn).toContainText("Slow Mode");
-    await speedBtn.click();
-    await expect(speedBtn).toContainText("Fast Mode");
-    await speedBtn.click();
-    await expect(speedBtn).toContainText("Slow Mode");
+  test("Hamburger menu Sound toggle and Exit confirmation work cleanly without resetting ongoing play", async ({
+    page,
+  }) => {
+    await page.getByTestId("game-menu-btn").click();
+    await expect(page.getByTestId("menu-sound-state")).toHaveText("On");
+    await page.getByTestId("menu-item-sound").click();
+    await expect(page.getByTestId("game-menu-dropdown")).toBeHidden();
 
-    const audioBtn = page.getByTestId("audio-toggle-btn");
-    await expect(audioBtn).toContainText("Sound");
-    await audioBtn.click();
-    await expect(audioBtn).toContainText("Muted");
-    await audioBtn.click();
-    await expect(audioBtn).toContainText("Sound");
+    await page.getByTestId("game-menu-btn").click();
+    await expect(page.getByTestId("menu-sound-state")).toHaveText("Off");
+    await page.getByTestId("menu-item-sound").click();
+
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-exit").click();
+    await expect(page.getByTestId("confirm-exit-modal")).toBeVisible();
+    await page.getByTestId("confirm-exit-cancel").click();
+    await expect(page.getByTestId("channemane-board-3d")).toBeVisible();
   });
 
-  test("Responsive layout: 3D board renders cleanly on mobile viewport without horizontal overflow", async ({
+  test("Responsive layout: 3D board renders cleanly on mobile viewport without vertical or horizontal overflow", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -301,10 +310,12 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     await expect(page.getByTestId("camera-mode-selector")).toBeVisible();
     await expect(page.locator('[data-testid="board-3d-canvas-stage"] canvas')).toBeVisible();
 
-    const hasHorizontalOverflow = await page.evaluate(() => {
-      return document.documentElement.scrollWidth > document.documentElement.clientWidth + 2;
-    });
-    expect(hasHorizontalOverflow).toBe(false);
+    const overflow = await page.evaluate(() => ({
+      horizontal: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+      vertical: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
+    }));
+    expect(overflow.horizontal).toBe(false);
+    expect(overflow.vertical).toBe(false);
   });
 });
 
@@ -341,7 +352,8 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await page.getByTestId("first-player-player-btn").click();
 
     await waitFor3DBoardReady(page);
-    await expect(page.getByTestId("game-mode-tag")).toContainText("AI (MASTER)");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "master");
   });
 
   for (const count of [2, 3, 4, 5, 6] as const) {
@@ -354,14 +366,14 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
       await page.getByTestId(`player-count-btn-${count}`).click();
 
       await waitFor3DBoardReady(page);
-      await expect(page.getByTestId("game-mode-tag")).toContainText(`LOCAL ${count}P`);
+      await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", String(count));
       for (let p = 1; p <= count; p++) {
         await expect(page.getByTestId(`player-card-${p}`)).toBeVisible();
       }
     });
   }
 
-  test("E2E Scenario 5 & 6: Rules from Main Menu and Menu return reset cleanly", async ({ page }) => {
+  test("E2E Scenario 5 & 6: Rules from Main Menu and Menu exit confirmation reset cleanly", async ({ page }) => {
     await page.goto("/");
 
     await page.getByTestId("menu-btn-rules").click();
@@ -373,7 +385,9 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await page.getByTestId("player-count-btn-2").click();
     await waitFor3DBoardReady(page);
 
-    await page.getByTestId("main-menu-btn").click();
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-exit").click();
+    await page.getByTestId("confirm-exit-confirm").click();
     await expect(page.getByTestId("main-menu")).toBeVisible();
     await expect(page.getByTestId("channemane-board-3d")).toHaveCount(0);
   });
@@ -389,9 +403,9 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await page.getByTestId("first-player-player-btn").click();
 
     await waitFor3DBoardReady(page);
-    await expect(page.getByTestId("game-mode-tag")).toContainText("AI (BEGINNER)");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "beginner");
 
-    await page.getByTestId("toggle-animation-btn").click();
     const openPopup = page.getByTestId("turn-notification-popup");
     if (await openPopup.isVisible().catch(() => false)) {
       await openPopup.click({ force: true }).catch(() => {});
@@ -399,25 +413,25 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await expect(openPopup).toBeHidden({ timeout: 5000 });
 
     // Authoritative 2P Pit 0 decision sequence: Start(0) -> Cont(6) -> Cont(12) -> Cont(4) -> Cont(11) -> Capture(5)
-    await clickPit3D(page, 0, { mode: "SIDE", playerCount: 2 });
+    await clickPit3D(page, 0, { mode: "TOP", playerCount: 2 });
 
     const continuationTargets = [6, 12, 4, 11];
     for (const targetPit of continuationTargets) {
       await expect(page.getByTestId("turn-indicator")).toContainText(
         "Choose the highlighted pit to continue sowing.",
-        { timeout: 15000 }
+        { timeout: 25000 }
       );
-      await clickPit3D(page, targetPit, { mode: "SIDE", playerCount: 2 });
+      await clickPit3D(page, targetPit, { mode: "TOP", playerCount: 2 });
     }
 
     await expect(page.getByTestId("turn-indicator")).toContainText(
       "Tap the highlighted pit to collect its seeds.",
-      { timeout: 15000 }
+      { timeout: 25000 }
     );
-    await clickPit3D(page, 5, { mode: "SIDE", playerCount: 2 });
+    await clickPit3D(page, 5, { mode: "TOP", playerCount: 2 });
 
     // AI automatically takes Player 2 turn and returns control to Player 1
-    await expect(page.getByTestId("turn-banner")).toContainText("PLAYER 2", { timeout: 15000 });
+    await expect(page.getByTestId("turn-banner")).toContainText("PLAYER 2", { timeout: 20000 });
     await expect(page.getByTestId("turn-banner")).toContainText("PLAYER 1'S TURN", {
       timeout: 90000,
     });
@@ -433,24 +447,28 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await page.getByTestId("player-count-btn-3").click();
     await waitFor3DBoardReady(page);
     await expect(page.getByTestId("player-card-3")).toBeVisible();
-    await expect(page.getByTestId("game-mode-tag")).toContainText("LOCAL 3P");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
 
-    await page.getByTestId("main-menu-btn").click();
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-exit").click();
+    await page.getByTestId("confirm-exit-confirm").click();
     await page.getByTestId("menu-btn-ai").click();
     await page.getByTestId("difficulty-btn-beginner").click();
     await page.getByTestId("first-player-player-btn").click();
 
     await waitFor3DBoardReady(page);
     await expect(page.getByTestId("player-card-3")).toHaveCount(0);
-    await expect(page.getByTestId("game-mode-tag")).toContainText("AI (BEGINNER)");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
 
-    await page.getByTestId("main-menu-btn").click();
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-exit").click();
+    await page.getByTestId("confirm-exit-confirm").click();
     await page.getByTestId("menu-btn-local").click();
     await page.getByTestId("player-count-btn-3").click();
 
     await waitFor3DBoardReady(page);
     await expect(page.getByTestId("player-card-3")).toBeVisible();
-    await expect(page.getByTestId("game-mode-tag")).toContainText("LOCAL 3P");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
   });
 
   test("E2E Scenario 9 & 10: Turn announcement popups appear in 2P & 3P and dismiss cleanly", async ({
@@ -469,7 +487,9 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await expect(popup2P).toBeHidden({ timeout: 5000 });
     await waitFor3DBoardReady(page);
 
-    await page.getByTestId("main-menu-btn").click();
+    await page.getByTestId("game-menu-btn").click();
+    await page.getByTestId("menu-item-exit").click();
+    await page.getByTestId("confirm-exit-confirm").click();
     await page.getByTestId("menu-btn-local").click();
     await page.getByTestId("player-count-btn-3").click();
 
@@ -492,7 +512,7 @@ test.describe("3-Player Lifecycle, Disqualification & Match End 3D E2E Suite", (
     await page.getByTestId("player-count-btn-3").click();
 
     await waitFor3DBoardReady(page);
-    await expect(page.getByTestId("game-mode-tag")).toContainText("LOCAL 3P");
+    await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "3");
     await expect(page.getByTestId("round-indicator")).toContainText("Round 1");
     await expect(page.getByTestId("player-card-1")).toBeVisible();
     await expect(page.getByTestId("player-card-2")).toBeVisible();
@@ -550,19 +570,19 @@ test.describe("3-Player Lifecycle, Disqualification & Match End 3D E2E Suite", (
     }
     await expect(popup1).toBeHidden({ timeout: 5000 });
 
-    await clickPit3D(page, 0, { mode: "SIDE", playerCount: 3 });
+    await clickPit3D(page, 0, { mode: "TOP", playerCount: 3 });
 
     const popup2 = page.getByTestId("turn-notification-popup");
     await expect(popup2).toContainText("Player 2", { timeout: 5000 });
     await expect(popup2).toBeHidden({ timeout: 5000 });
 
-    await clickPit3D(page, 5, { mode: "SIDE", playerCount: 3 });
+    await clickPit3D(page, 5, { mode: "TOP", playerCount: 3 });
 
     const popup3 = page.getByTestId("turn-notification-popup");
     await expect(popup3).toContainText("Player 3", { timeout: 5000 });
     await expect(popup3).toBeHidden({ timeout: 5000 });
 
-    await clickPit3D(page, 10, { mode: "SIDE", playerCount: 3 });
+    await clickPit3D(page, 10, { mode: "TOP", playerCount: 3 });
 
     await expect(page.getByTestId("turn-indicator")).toContainText("PLAYER 1'S TURN");
   });
@@ -617,7 +637,8 @@ test.describe("3-Player Lifecycle, Disqualification & Match End 3D E2E Suite", (
     await expect(settlementModal).not.toBeVisible();
 
     await expect(page.getByTestId("round-indicator")).toContainText("Round 2");
-    await expect(page.getByTestId("player-card-3")).toContainText("(Disqualified)");
+    await expect(page.getByTestId("player-card-3")).toHaveClass(/is-eliminated/);
+    await expect(page.getByTestId("player-eliminated-3")).toHaveText("Eliminated");
     await expect(page.getByTestId("channemane-board-3d")).toBeVisible();
   });
 

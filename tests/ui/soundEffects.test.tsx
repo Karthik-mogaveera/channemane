@@ -310,23 +310,24 @@ describe("In-Game Audio Toggle Button UI Integration", () => {
     soundManager.setMuted(false);
   });
 
-  it("renders audio toggle button in header and toggles mute state on click", () => {
+  it("renders Sound toggle inside hamburger game menu and toggles mute state on click", () => {
     render(<App initialScreen="GAME" />);
 
-    const audioBtn = screen.getByTestId("audio-toggle-btn");
-    expect(audioBtn).toBeInTheDocument();
-    expect(audioBtn).toHaveTextContent("🔊 Sound");
-    expect(audioBtn).toHaveAttribute("aria-label", "Mute audio sound effects");
+    fireEvent.click(screen.getByTestId("game-menu-btn"));
+    const soundItem = screen.getByTestId("menu-item-sound");
+    expect(soundItem).toBeInTheDocument();
+    expect(soundItem).toHaveTextContent("Sound");
+    expect(screen.getByTestId("menu-sound-state")).toHaveTextContent("On");
 
-    // Click to mute
-    fireEvent.click(audioBtn);
-    expect(audioBtn).toHaveTextContent("🔇 Muted");
-    expect(audioBtn).toHaveAttribute("aria-label", "Unmute audio sound effects");
+    // Click to mute (menu closes on option selection)
+    fireEvent.click(soundItem);
+    expect(screen.queryByTestId("game-menu-dropdown")).not.toBeInTheDocument();
     expect(localStorage.getItem("channemane_sound_muted")).toBe("true");
 
-    // Click to unmute
-    fireEvent.click(audioBtn);
-    expect(audioBtn).toHaveTextContent("🔊 Sound");
+    // Reopen menu to verify updated disabled state & unmute
+    fireEvent.click(screen.getByTestId("game-menu-btn"));
+    expect(screen.getByTestId("menu-sound-state")).toHaveTextContent("Off");
+    fireEvent.click(screen.getByTestId("menu-item-sound"));
     expect(localStorage.getItem("channemane_sound_muted")).toBe("false");
   });
 });

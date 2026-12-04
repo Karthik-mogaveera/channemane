@@ -47,7 +47,8 @@ describe("Master AI UI & Turn Orchestration Integration", () => {
 
     // Board rendered with Master mode
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/AI \(MASTER\)/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "master");
 
     // Turn notification appears: 'Your turn'
     expect(screen.getByTestId("turn-notification-popup")).toHaveTextContent("Your turn");
@@ -152,9 +153,15 @@ describe("Master AI UI & Turn Orchestration Integration", () => {
       />
     );
 
-    // Click in-game Menu button immediately
+    // Open hamburger menu -> Exit -> Confirm exit to Main Menu cleanly
     await act(async () => {
-      fireEvent.click(screen.getByTestId("main-menu-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
 
     // Must return to Main Menu without errors or stale callback execution

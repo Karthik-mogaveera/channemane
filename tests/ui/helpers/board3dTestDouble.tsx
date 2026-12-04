@@ -23,6 +23,9 @@ export const Board3DTestDouble: React.FC<Board3DProps> = ({
   highlightedCapturePit = null,
   claimableBonuses = [],
   interactionState = "WAITING_FOR_START",
+  cameraMode: controlledCameraMode,
+  onCameraModeChange,
+  showControls = true,
   onSelectPit,
   onConfirmContinuation,
   onConfirmCapture,
@@ -30,7 +33,15 @@ export const Board3DTestDouble: React.FC<Board3DProps> = ({
   onVisualSettlementComplete,
   className = "",
 }) => {
-  const [cameraMode, setCameraMode] = useState<BoardCameraMode>("SIDE");
+  const [internalCameraMode, setInternalCameraMode] = useState<BoardCameraMode>("TOP");
+  const cameraMode = controlledCameraMode ?? internalCameraMode;
+  const setCameraMode = (nextMode: BoardCameraMode) => {
+    if (onCameraModeChange) {
+      onCameraModeChange(nextMode);
+    } else {
+      setInternalCameraMode(nextMode);
+    }
+  };
   const holdTimersRef = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const holdTriggeredRef = useRef<Record<number, boolean>>({});
   const lastSettledEventsRef = useRef<typeof visualEvents | null>(null);
@@ -102,11 +113,14 @@ export const Board3DTestDouble: React.FC<Board3DProps> = ({
     <div
       className={`board-3d-viewport ${className}`}
       data-testid="channemane-board-3d"
+      data-camera-mode={cameraMode}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="board-3d-controls-bar" data-testid="board-3d-controls-bar">
-        <CameraModeSelector value={cameraMode} onChange={setCameraMode} />
-      </div>
+      {showControls && (
+        <div className="board-3d-controls-bar" data-testid="board-3d-controls-bar">
+          <CameraModeSelector value={cameraMode} onChange={setCameraMode} />
+        </div>
+      )}
 
       <div className="board-3d-proxy-storages">
         {visualState.storageList.map((storage) => {

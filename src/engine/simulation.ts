@@ -505,7 +505,15 @@ export class ChannemaneGame {
         let candidate = getNextActivePlayer(this.state, nextActive);
         let found = false;
         const maxChecks =
-          this.state.playerCount === 4 ? 4 : this.state.playerCount === 3 ? 3 : 2;
+          this.state.playerCount === 6
+            ? 6
+            : this.state.playerCount === 5
+            ? 5
+            : this.state.playerCount === 4
+            ? 4
+            : this.state.playerCount === 3
+            ? 3
+            : 2;
         for (let i = 0; i < maxChecks; i++) {
           if (hasAnyValidMove(this.state, candidate)) {
             this.state.currentPlayer = candidate;
@@ -516,7 +524,14 @@ export class ChannemaneGame {
           candidate = getNextActivePlayer(this.state, candidate);
         }
         if (!found) {
-          turnPassed = true;
+          roundEnded = true;
+          const settlementOutcome = executeRoundSettlement(this.state);
+          if (settlementOutcome.success) {
+            roundSettlement = settlementOutcome.data;
+            this.preSettlementState = settlementOutcome.data.preSettlementState ?? null;
+            matchResult = checkAndHandleMatchEnd(this.state);
+            matchEnded = matchResult.isMatchEnd;
+          }
         }
       }
       this.state.turnPhase = "PLAYER_TURN";

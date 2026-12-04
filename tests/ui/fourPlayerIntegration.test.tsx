@@ -34,7 +34,8 @@ describe("4-Player UI Integration and Gameplay Flow Suite", () => {
 
     // Verify 4-Player Board is mounted
     expect(screen.getByTestId("channemane-board-3d")).toBeInTheDocument();
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 4P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "4");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "local");
 
     // Verify all 4 player cards
     expect(screen.getByTestId("player-card-1")).toBeInTheDocument();
@@ -89,11 +90,17 @@ describe("4-Player UI Integration and Gameplay Flow Suite", () => {
     act(() => {
       fireEvent.click(screen.getByTestId("player-count-btn-4"));
     });
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 4P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "4");
 
-    // Return to main menu
+    // Return to main menu via hamburger menu + exit confirmation
     act(() => {
-      fireEvent.click(screen.getByTestId("main-menu-btn"));
+      fireEvent.click(screen.getByTestId("game-menu-btn"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("menu-item-exit"));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId("confirm-exit-confirm"));
     });
     expect(screen.getByTestId("main-menu")).toBeInTheDocument();
     expect(screen.queryByTestId("channemane-board-3d")).not.toBeInTheDocument();
@@ -105,7 +112,7 @@ describe("4-Player UI Integration and Gameplay Flow Suite", () => {
     act(() => {
       fireEvent.click(screen.getByTestId("player-count-btn-2"));
     });
-    expect(screen.getByTestId("game-mode-tag")).toHaveTextContent(/LOCAL 2P/i);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-player-count", "2");
     expect(screen.queryByTestId("player-card-4")).not.toBeInTheDocument();
     expect(screen.getByTestId("pit-0")).toHaveAttribute("data-seeds", "5");
     expect(screen.queryByTestId("pit-15")).not.toBeInTheDocument(); // Only 14 pits in 2P

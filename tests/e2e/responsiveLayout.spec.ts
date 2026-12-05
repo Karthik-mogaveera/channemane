@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import * as THREE from "three";
 
 interface Rect {
   x: number;
@@ -6,6 +7,17 @@ interface Rect {
   width: number;
   height: number;
 }
+
+const CAMERA_FOV_DEG = 38;
+const TOP_VIEW_Z_EPSILON = 0.001;
+
+const BOARD_SIZE_BY_COUNT: Record<2 | 3 | 4 | 5 | 6, { width: number; depth: number }> = {
+  2: { width: 18.2, depth: 4.8 },
+  3: { width: 18.2, depth: 7.4 },
+  4: { width: 18.4, depth: 8.2 },
+  5: { width: 18.4, depth: 10.6 },
+  6: { width: 20.8, depth: 10.6 },
+};
 
 const TARGET_VIEWPORTS: ReadonlyArray<{ width: number; height: number; name: string }> = [
   { width: 1920, height: 1080, name: "desktop-1920x1080" },
@@ -15,7 +27,54 @@ const TARGET_VIEWPORTS: ReadonlyArray<{ width: number; height: number; name: str
   { width: 844, height: 390, name: "mobile-landscape-844x390" },
   { width: 740, height: 360, name: "mobile-landscape-740x360" },
   { width: 667, height: 375, name: "mobile-landscape-667x375" },
+  { width: 640, height: 360, name: "mobile-landscape-640x360" },
 ];
+
+function computeProjectedBoardRect(
+  playerCount: 2 | 3 | 4 | 5 | 6,
+  canvasBox: Rect,
+  pad: { top: number; bottom: number; left: number; right: number }
+): Rect {
+  const cfg = BOARD_SIZE_BY_COUNT[playerCount];
+  const aspect = canvasBox.width / Math.max(1, canvasBox.height);
+  const halfW = canvasBox.width * 0.5;
+  const halfH = canvasBox.height * 0.5;
+  const padX = Math.max(0, pad.left, pad.right);
+  const padY = Math.max(0, pad.top, pad.bottom);
+  const wRatio = Math.min(1, Math.max(80, halfW - padX) / halfW);
+  const hRatio = Math.min(1, Math.max(60, halfH - padY) / halfH);
+
+  const halfVFovRad = THREE.MathUtils.degToRad(CAMERA_FOV_DEG * 0.5);
+  const tanHalfV = Math.tan(halfVFovRad);
+  const tanHalfH = tanHalfV * aspect;
+  const marginFactor = 1.04;
+  const distance = Math.max(
+    (cfg.depth * 0.5 * marginFactor) / (tanHalfV * hRatio),
+    (cfg.width * 0.5 * marginFactor) / (tanHalfH * wRatio)
+  );
+
+  const cam = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, aspect, 0.1, 1000);
+  cam.position.set(0, distance, TOP_VIEW_Z_EPSILON);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+
+  const minNdcX = new THREE.Vector3(-cfg.width * 0.5, 0, 0).project(cam).x;
+  const maxNdcX = new THREE.Vector3(cfg.width * 0.5, 0, 0).project(cam).x;
+  const topNdcY = new THREE.Vector3(0, 0, -cfg.depth * 0.5).project(cam).y;
+  const bottomNdcY = new THREE.Vector3(0, 0, cfg.depth * 0.5).project(cam).y;
+
+  const left = canvasBox.x + (minNdcX * 0.5 + 0.5) * canvasBox.width;
+  const right = canvasBox.x + (maxNdcX * 0.5 + 0.5) * canvasBox.width;
+  const top = canvasBox.y + (-topNdcY * 0.5 + 0.5) * canvasBox.height;
+  const bottom = canvasBox.y + (-bottomNdcY * 0.5 + 0.5) * canvasBox.height;
+
+  return {
+    x: left,
+    y: top,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
+  };
+}
 
 function rectsOverlap(a: Rect, b: Rect, tolerance = 1.5): boolean {
   return !(
@@ -33,7 +92,7 @@ async function launchPlayerCount(page: Page, playerCount: 2 | 3 | 4 | 5 | 6) {
   await expect(page.getByTestId("game-screen-layout")).toBeVisible();
   await expect(page.locator('[data-testid="board-3d-canvas-stage"] canvas')).toBeVisible();
   await page.getByTestId("turn-notification-popup").waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(250);
 }
 
 async function assertZeroOverflowAndNoOverlaps(
@@ -54,14 +113,28 @@ async function assertZeroOverflowAndNoOverlaps(
     };
 
     const byTestId = (id: string) => document.querySelector(`[data-testid="${id}"]`);
+    const stage = byTestId("board-3d-canvas-stage");
     const canvas = document.querySelector('[data-testid="board-3d-canvas-stage"] canvas');
 
-    const profiles: Array<{ p: number; card: Rect | null; storage: Rect | null }> = [];
+    const profiles: Array<{
+      p: number;
+      card: Rect | null;
+      storage: Rect | null;
+      avatarActive: boolean;
+      cardBg: string;
+      cardBorderW: string;
+    }> = [];
     for (let p = 1; p <= count; p++) {
+      const cardEl = byTestId(`player-card-${p}`);
+      const cardStyle = cardEl ? window.getComputedStyle(cardEl) : null;
+      const avatarEl = byTestId(`player-avatar-${p}`);
       profiles.push({
         p,
-        card: getRect(byTestId(`player-card-${p}`)),
+        card: getRect(cardEl),
         storage: getRect(byTestId(`player-storage-${p}`)),
+        avatarActive: avatarEl ? avatarEl.classList.contains("is-active-turn") : false,
+        cardBg: cardStyle ? cardStyle.backgroundColor : "",
+        cardBorderW: cardStyle ? cardStyle.borderTopWidth : "",
       });
     }
 
@@ -75,6 +148,13 @@ async function assertZeroOverflowAndNoOverlaps(
       controlsBox: getRect(byTestId("board-3d-controls-bar")),
       selectorBox: getRect(byTestId("camera-mode-selector")),
       menuBtnBox: getRect(byTestId("game-menu-btn")),
+      turnBadgeCount: document.querySelectorAll('[data-testid^="player-turn-badge-"]').length,
+      pad: {
+        top: Number(stage?.getAttribute("data-pad-top") ?? "0"),
+        bottom: Number(stage?.getAttribute("data-pad-bottom") ?? "0"),
+        left: Number(stage?.getAttribute("data-pad-left") ?? "0"),
+        right: Number(stage?.getAttribute("data-pad-right") ?? "0"),
+      },
       profiles,
     };
   }, playerCount);
@@ -82,25 +162,31 @@ async function assertZeroOverflowAndNoOverlaps(
   expect(snapshot.scrollWidth).toBeLessThanOrEqual(snapshot.clientWidth + 1);
   expect(snapshot.scrollHeight).toBeLessThanOrEqual(snapshot.clientHeight + 1);
 
-  const { msgBox, canvasBox, controlsBox, selectorBox, menuBtnBox, profiles } = snapshot;
+  const { msgBox, canvasBox, controlsBox, selectorBox, menuBtnBox, profiles, pad, turnBadgeCount } =
+    snapshot;
 
+  expect(turnBadgeCount).toBe(0);
   expect(msgBox).not.toBeNull();
   expect(canvasBox).not.toBeNull();
   expect(controlsBox).not.toBeNull();
   expect(selectorBox).not.toBeNull();
   expect(menuBtnBox).not.toBeNull();
 
-  // Board receives substantial interactive space without clipping or overflow
-  expect(canvasBox!.width).toBeGreaterThan(220);
-  expect(canvasBox!.height).toBeGreaterThan(150);
-  expect(canvasBox!.x).toBeGreaterThanOrEqual(-1);
-  expect(canvasBox!.y).toBeGreaterThanOrEqual(-1);
-  expect(canvasBox!.x + canvasBox!.width).toBeLessThanOrEqual(viewport.width + 2);
-  expect(canvasBox!.y + canvasBox!.height).toBeLessThanOrEqual(viewport.height + 2);
+  // Board-first Canvas layer fills the entire available viewport container
+  expect(canvasBox!.width).toBeGreaterThanOrEqual(viewport.width - 32);
+  expect(canvasBox!.height).toBeGreaterThanOrEqual(viewport.height - 24);
 
-  // Message bar stays centered at top, controls centered below board, menu beside selector
-  expect(msgBox!.y + msgBox!.height).toBeLessThanOrEqual(canvasBox!.y + 2);
-  expect(controlsBox!.y).toBeGreaterThanOrEqual(canvasBox!.y + canvasBox!.height - 2);
+  const boardRect = computeProjectedBoardRect(playerCount, canvasBox!, pad);
+  expect(boardRect.width).toBeGreaterThan(240);
+  expect(boardRect.height).toBeGreaterThan(100);
+  expect(boardRect.x).toBeGreaterThanOrEqual(-1);
+  expect(boardRect.y).toBeGreaterThanOrEqual(-1);
+  expect(boardRect.x + boardRect.width).toBeLessThanOrEqual(viewport.width + 2);
+  expect(boardRect.y + boardRect.height).toBeLessThanOrEqual(viewport.height + 2);
+
+  // Top message overlay & bottom controls overlay never intersect the rendered 3D board slab
+  expect(msgBox!.y + msgBox!.height).toBeLessThanOrEqual(boardRect.y + 2);
+  expect(controlsBox!.y).toBeGreaterThanOrEqual(boardRect.y + boardRect.height - 2);
   expect(menuBtnBox!.x).toBeGreaterThanOrEqual(selectorBox!.x + selectorBox!.width);
   expect(controlsBox!.x + controlsBox!.width).toBeLessThanOrEqual(viewport.width + 2);
   expect(controlsBox!.y + controlsBox!.height).toBeLessThanOrEqual(viewport.height + 2);
@@ -109,6 +195,15 @@ async function assertZeroOverflowAndNoOverlaps(
   for (const item of profiles) {
     expect(item.card).not.toBeNull();
     expect(item.storage).not.toBeNull();
+    // Borderless transparent profile styling (no enclosing card box)
+    expect(item.cardBg).toBe("rgba(0, 0, 0, 0)");
+    expect(item.cardBorderW).toBe("0px");
+    if (item.p === 1) {
+      expect(item.avatarActive).toBe(true);
+    } else {
+      expect(item.avatarActive).toBe(false);
+    }
+
     const box = item.card!;
     expect(box.x).toBeGreaterThanOrEqual(-1);
     expect(box.y).toBeGreaterThanOrEqual(-1);
@@ -116,7 +211,7 @@ async function assertZeroOverflowAndNoOverlaps(
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 2);
 
     expect(rectsOverlap(box, msgBox!)).toBe(false);
-    expect(rectsOverlap(box, canvasBox!)).toBe(false);
+    expect(rectsOverlap(box, boardRect)).toBe(false);
     expect(rectsOverlap(box, controlsBox!)).toBe(false);
     profileBoxes.push({ p: item.p, box });
   }
@@ -127,7 +222,7 @@ async function assertZeroOverflowAndNoOverlaps(
     }
   }
 
-  return { msgBox: msgBox!, canvasBox: canvasBox!, controlsBox: controlsBox!, profileBoxes };
+  return { msgBox: msgBox!, canvasBox: canvasBox!, boardRect, controlsBox: controlsBox!, profileBoxes };
 }
 
 test.describe("Responsive 2P–6P Spatial Layout & Geometry E2E Suite", () => {
@@ -139,7 +234,7 @@ test.describe("Responsive 2P–6P Spatial Layout & Geometry E2E Suite", () => {
       await page.setViewportSize(vp);
       await launchPlayerCount(page, count);
 
-      const { canvasBox, profileBoxes } = await assertZeroOverflowAndNoOverlaps(page, count, vp);
+      const { boardRect, profileBoxes } = await assertZeroOverflowAndNoOverlaps(page, count, vp);
       const byP = Object.fromEntries(profileBoxes.map((item) => [item.p, item.box])) as Record<
         number,
         Rect
@@ -148,35 +243,35 @@ test.describe("Responsive 2P–6P Spatial Layout & Geometry E2E Suite", () => {
 
       // Player 1 is always upper-left
       expect(byP[1]!.x + byP[1]!.width).toBeLessThan(midX);
-      expect(byP[1]!.y).toBeLessThan(canvasBox.y);
+      expect(byP[1]!.y + byP[1]!.height).toBeLessThanOrEqual(boardRect.y + 2);
 
       if (count === 2) {
         // Player 2 is lower-right diagonally opposite Player 1
         expect(byP[2]!.x).toBeGreaterThan(midX);
-        expect(byP[2]!.y).toBeGreaterThan(canvasBox.y + canvasBox.height - 2);
+        expect(byP[2]!.y).toBeGreaterThanOrEqual(boardRect.y + boardRect.height - 2);
       } else {
         // 3P–6P: Player 2 is upper-right
         expect(byP[2]!.x).toBeGreaterThan(midX);
-        expect(byP[2]!.y).toBeLessThan(canvasBox.y);
+        expect(byP[2]!.y + byP[2]!.height).toBeLessThanOrEqual(boardRect.y + 2);
       }
 
       if (count === 3) {
         // Player 3 is lower-right
         expect(byP[3]!.x).toBeGreaterThan(midX);
-        expect(byP[3]!.y).toBeGreaterThan(canvasBox.y + canvasBox.height - 2);
+        expect(byP[3]!.y).toBeGreaterThanOrEqual(boardRect.y + boardRect.height - 2);
       }
 
       if (count === 4) {
         // Player 4 is lower-left, Player 3 is lower-right
         expect(byP[4]!.x + byP[4]!.width).toBeLessThan(midX);
-        expect(byP[4]!.y).toBeGreaterThan(canvasBox.y + canvasBox.height - 2);
+        expect(byP[4]!.y).toBeGreaterThanOrEqual(boardRect.y + boardRect.height - 2);
         expect(byP[3]!.x).toBeGreaterThan(midX);
-        expect(byP[3]!.y).toBeGreaterThan(canvasBox.y + canvasBox.height - 2);
+        expect(byP[3]!.y).toBeGreaterThanOrEqual(boardRect.y + boardRect.height - 2);
       }
 
       if (count === 5) {
         // Player 3 middle-right beside centered board; Player 4 lower-left; Player 5 lower-right
-        expect(byP[3]!.x).toBeGreaterThanOrEqual(canvasBox.x + canvasBox.width - 2);
+        expect(byP[3]!.x).toBeGreaterThanOrEqual(boardRect.x + boardRect.width - 2);
         expect(byP[3]!.y).toBeGreaterThan(byP[2]!.y);
         expect(byP[3]!.y).toBeLessThan(byP[5]!.y);
         expect(byP[4]!.x + byP[4]!.width).toBeLessThan(midX);
@@ -185,8 +280,8 @@ test.describe("Responsive 2P–6P Spatial Layout & Geometry E2E Suite", () => {
 
       if (count === 6) {
         // Player 4 middle-left, Player 3 middle-right, Player 5 lower-left, Player 6 lower-right
-        expect(byP[4]!.x + byP[4]!.width).toBeLessThanOrEqual(canvasBox.x + 2);
-        expect(byP[3]!.x).toBeGreaterThanOrEqual(canvasBox.x + canvasBox.width - 2);
+        expect(byP[4]!.x + byP[4]!.width).toBeLessThanOrEqual(boardRect.x + 2);
+        expect(byP[3]!.x).toBeGreaterThanOrEqual(boardRect.x + boardRect.width - 2);
         expect(byP[5]!.x + byP[5]!.width).toBeLessThan(midX);
         expect(byP[6]!.x).toBeGreaterThan(midX);
       }
@@ -219,7 +314,7 @@ test.describe("Responsive 2P–6P Spatial Layout & Geometry E2E Suite", () => {
     { width: 1920, height: 1080, name: "desktop-1920x1080", count: 2 as const },
     { width: 820, height: 1180, name: "tablet-portrait-820x1180", count: 2 as const },
     { width: 740, height: 360, name: "mobile-landscape-740x360", count: 5 as const },
-    { width: 667, height: 375, name: "mobile-landscape-667x375", count: 4 as const },
+    { width: 640, height: 360, name: "mobile-landscape-640x360", count: 4 as const },
   ]) {
     test(`zero scroll and non-overlapping ${check.count}P spatial layout at ${check.name}`, async ({
       page,

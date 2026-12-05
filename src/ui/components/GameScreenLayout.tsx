@@ -1,13 +1,14 @@
 /**
- * Adaptive Full-Viewport Gameplay Screen Layout (2–6 Players)
- * Implements a zero-scroll 3x3 responsive grid arranging player profiles around
- * the centered 3D Channemane board, with top-centered game messages and
- * bottom-centered camera selector + hamburger menu.
+ * Board-First Adaptive Gameplay Screen Layout (2–6 Players)
+ * Gives the 3D Board3D Canvas the full unobstructed viewport layer (`inset: 0`),
+ * while rendering borderless player profiles, compact top message bar, and
+ * compact bottom camera/menu controls as edge-anchored non-obstructive overlays.
+ * Uses ResizeObserver to feed live overlay clearances into BoardCamera framing.
  */
 
-import React from "react";
+import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Board3D } from "../../three/Board3D";
-import type { BoardCameraMode } from "../../three/scene/BoardCamera";
+import type { BoardCameraMode, CameraViewportPadding } from "../../three/scene/BoardCamera";
 import type { VisualSeedAnimationEvent } from "../../adapters/engineToVisualEvents";
 import type { GameMode, GameState } from "../../engine/types";
 import type { InteractionState } from "../hooks/useChannemaneGame";
@@ -17,6 +18,7 @@ import {
   getPlayerStateEntry,
   hasSideRailProfiles,
   resolveSupportedPlayerCount,
+  type PlayerProfileSlot,
   type PlayerSlotAssignment,
 } from "../config/playerLayoutConfig";
 import { PlayerProfile } from "./PlayerProfile";
@@ -58,6 +60,13 @@ export interface GameScreenLayoutProps {
   onStartNextRound: () => void;
 }
 
+const DEFAULT_VIEWPORT_PADDING: CameraViewportPadding = {
+  top: 42,
+  bottom: 42,
+  left: 6,
+  right: 6,
+};
+
 export const GameScreenLayout: React.FC<GameScreenLayoutProps> = ({
   gameState,
   authoritativeGameState,
@@ -96,6 +105,133 @@ export const GameScreenLayout: React.FC<GameScreenLayoutProps> = ({
   const sideRailsEnabled = hasSideRailProfiles(playerCount);
   const disqualifiedPlayers = gameState.disqualifiedPlayers ?? [];
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const topOverlayRef = useRef<HTMLDivElement>(null);
+  const bottomOverlayRef = useRef<HTMLDivElement>(null);
+  const slotElementsRef = useRef<Partial<Record<PlayerProfileSlot, HTMLDivElement | null>>>({});
+
+  const [cameraViewportPadding, setCameraViewportPadding] =
+    useState<CameraViewportPadding>(DEFAULT_VIEWPORT_PADDING);
+
+  const measureOverlayClearances = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const cRect = container.getBoundingClientRect();
+    if (cRect.width <= 0 || cRect.height <= 0) return;
+
+    const gap = cRect.height <= 520 ? 4 : 6;
+    const edgeBuffer = cRect.height <= 520 ? 4 : 8;
+
+    let topClear = edgeBuffer;
+    const topEl = topOverlayRef.current;
+    if (topEl) {
+      const r = topEl.getBoundingClientRect();
+      if (r.height > 0) {
+        topClear = Math.max(topClear, r.bottom - cRect.top + gap);
+      }
+    }
+
+    for (const slot of ["upper-left", "upper-right"] as const) {
+      const el = slotElementsRef.current[slot];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0) {
+        topClear = Math.max(topClear, r.bottom - cRect.top + gap);
+      }
+    }
+
+    let bottomClear = edgeBuffer;
+    const botEl = bottomOverlayRef.current;
+    if (botEl) {
+      const r = botEl.getBoundingClientRect();
+      if (r.height > 0) {
+        bottomClear = Math.max(bottomClear, cRect.bottom - r.top + gap);
+      }
+    }
+
+    for (const slot of ["lower-left", "lower-right"] as const) {
+      const el = slotElementsRef.current[slot];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0) {
+        bottomClear = Math.max(bottomClear, cRect.bottom - r.top + gap);
+      }
+    }
+
+    let leftClear = edgeBuffer;
+    let rightClear = edgeBuffer;
+    const middleLeftEl = slotElementsRef.current["middle-left"];
+    if (middleLeftEl) {
+      const r = middleLeftEl.getBoundingClientRect();
+      if (r.width > 0) {
+        leftClear = Math.max(leftClear, r.right - cRect.left + gap);
+      }
+    }
+
+    const middleRightEl = slotElementsRef.current["middle-right"];
+    if (middleRightEl) {
+      const r = middleRightEl.getBoundingClientRect();
+      if (r.width > 0) {
+        rightClear = Math.max(rightClear, cRect.right - r.left + gap);
+      }
+    }
+
+    const nextPadding: CameraViewportPadding = {
+      top: Math.ceil(topClear),
+      bottom: Math.ceil(bottomClear),
+      left: Math.ceil(leftClear),
+      right: Math.ceil(rightClear),
+      canvasWidth: Math.round(cRect.width),
+      canvasHeight: Math.round(cRect.height),
+    };
+
+    setCameraViewportPadding((prev) => {
+      if (
+        prev.top === nextPadding.top &&
+        prev.bottom === nextPadding.bottom &&
+        prev.left === nextPadding.left &&
+        prev.right === nextPadding.right &&
+        prev.canvasWidth === nextPadding.canvasWidth &&
+        prev.canvasHeight === nextPadding.canvasHeight
+      ) {
+        return prev;
+      }
+      return nextPadding;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    measureOverlayClearances();
+
+    const observedElements: HTMLElement[] = [];
+    if (containerRef.current) observedElements.push(containerRef.current);
+    if (topOverlayRef.current) observedElements.push(topOverlayRef.current);
+    if (bottomOverlayRef.current) observedElements.push(bottomOverlayRef.current);
+    for (const el of Object.values(slotElementsRef.current)) {
+      if (el) observedElements.push(el);
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && observedElements.length > 0) {
+      resizeObserver = new ResizeObserver(() => {
+        measureOverlayClearances();
+      });
+      for (const el of observedElements) {
+        resizeObserver.observe(el);
+      }
+    }
+
+    window.addEventListener("resize", measureOverlayClearances);
+    window.addEventListener("orientationchange", measureOverlayClearances);
+
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", measureOverlayClearances);
+      window.removeEventListener("orientationchange", measureOverlayClearances);
+    };
+  }, [measureOverlayClearances, playerCount, gameMode, disqualifiedPlayers.length]);
+
   const renderSlotProfile = (assignment: PlayerSlotAssignment) => {
     const playerEntry = getPlayerStateEntry(gameState, assignment.player);
     if (!playerEntry) return null;
@@ -107,6 +243,13 @@ export const GameScreenLayout: React.FC<GameScreenLayoutProps> = ({
     return (
       <div
         key={assignment.player}
+        ref={(el) => {
+          if (el) {
+            slotElementsRef.current[assignment.slot] = el;
+          } else {
+            delete slotElementsRef.current[assignment.slot];
+          }
+        }}
         className={`layout-slot layout-slot-${assignment.slot}`}
         data-testid={`layout-slot-${assignment.slot}`}
       >
@@ -126,35 +269,14 @@ export const GameScreenLayout: React.FC<GameScreenLayoutProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className={`game-screen-layout mode-${playerCount}p ${sideRailsEnabled ? "has-side-rails" : "no-side-rails"}`}
       data-testid="game-screen-layout"
       data-player-count={playerCount}
       data-game-mode={gameMode}
       data-ai-difficulty={aiDifficulty ?? ""}
     >
-      {/* Top-Centered Game Message Bar */}
-      <div className="layout-top-center" data-testid="layout-top-center">
-        <GameMessageBar
-          currentPlayer={gameState.currentPlayer}
-          gamePhase={isRoundSettled ? "ROUND_SETTLEMENT" : gameState.phase}
-          turnPhase={gameState.turnPhase}
-          round={gameState.round}
-          isAnimating={isAnimating}
-          visualHandSeeds={visualHandSeeds}
-          interactionState={interactionState}
-          hasClaimableBonus={claimableBonuses.length > 0}
-          gameMode={gameMode}
-          aiPlayer={aiPlayer ?? "PLAYER_2"}
-          disqualifiedPlayers={disqualifiedPlayers}
-          visualEvents={visualEvents}
-          lastActionError={lastActionError}
-        />
-      </div>
-
-      {/* Player Profiles Positioned Around the Central Board */}
-      {assignments.map(renderSlotProfile)}
-
-      {/* Central 3D Board Region (Receives Largest Viewport Share) */}
+      {/* Full-Viewport 3D Board Layer (Primary Visual Stage) */}
       <main
         className={`game-board-slot ${sideRailsEnabled ? "board-with-rails" : "board-full-middle"}`}
         data-testid="layout-board-center"
@@ -179,6 +301,7 @@ export const GameScreenLayout: React.FC<GameScreenLayoutProps> = ({
           cameraMode={cameraMode}
           onCameraModeChange={onCameraModeChange}
           showControls={false}
+          cameraViewportPadding={cameraViewportPadding}
         />
 
         {/* Floating Settlement Review Action Bar (Preserved for Round Board Inspection) */}
@@ -216,8 +339,34 @@ export const GameScreenLayout: React.FC<GameScreenLayoutProps> = ({
         )}
       </main>
 
-      {/* Bottom-Centered Controls: Board-View Selector + Hamburger Menu */}
-      <div className="layout-bottom-center" data-testid="layout-bottom-center">
+      {/* Compact Top-Centered Game Message Overlay */}
+      <div ref={topOverlayRef} className="layout-top-center" data-testid="layout-top-center">
+        <GameMessageBar
+          currentPlayer={gameState.currentPlayer}
+          gamePhase={isRoundSettled ? "ROUND_SETTLEMENT" : gameState.phase}
+          turnPhase={gameState.turnPhase}
+          round={gameState.round}
+          isAnimating={isAnimating}
+          visualHandSeeds={visualHandSeeds}
+          interactionState={interactionState}
+          hasClaimableBonus={claimableBonuses.length > 0}
+          gameMode={gameMode}
+          aiPlayer={aiPlayer ?? "PLAYER_2"}
+          disqualifiedPlayers={disqualifiedPlayers}
+          visualEvents={visualEvents}
+          lastActionError={lastActionError}
+        />
+      </div>
+
+      {/* Borderless Player Profiles Positioned at Outer Edges */}
+      {assignments.map(renderSlotProfile)}
+
+      {/* Compact Bottom-Centered Controls Overlay: Board-View Selector + Hamburger Menu */}
+      <div
+        ref={bottomOverlayRef}
+        className="layout-bottom-center"
+        data-testid="layout-bottom-center"
+      >
         <div className="bottom-controls-cluster" data-testid="board-3d-controls-bar">
           <CameraModeSelector value={cameraMode} onChange={onCameraModeChange} />
           <GameMenu

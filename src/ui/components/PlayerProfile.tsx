@@ -1,7 +1,9 @@
 /**
- * Reusable Spatial Player Profile Component (2–6 Players)
- * Displays compact player avatar, real-time authoritative storage seed count beside/above avatar,
- * player label, clear active-turn indicator (border, glow, and non-color badge), and eliminated state.
+ * Borderless Minimal Spatial Player Profile Component (2–6 Players)
+ * Renders compact player avatar, real-time authoritative storage seed count,
+ * and player name directly over the canvas without cards, boxes, or turn text badges.
+ * Active player turn is indicated by an accessible state (aria-current) and a glowing
+ * pulsing ring around the avatar itself.
  */
 
 import React from "react";
@@ -27,7 +29,6 @@ export const PlayerProfile: React.FC<PlayerProfileProps> = React.memo(
     storageCount,
     isCurrentTurn,
     isEliminated,
-    isAI = false,
     slot,
   }) => {
     const isActiveTurn = isCurrentTurn && !isEliminated;
@@ -39,8 +40,6 @@ export const PlayerProfile: React.FC<PlayerProfileProps> = React.memo(
       : isRightAligned
       ? "arrangement-right"
       : "arrangement-left";
-
-    const turnBadgeText = isAI ? "AI TURN" : "YOUR TURN";
 
     const ariaLabel = [
       label,
@@ -73,21 +72,21 @@ export const PlayerProfile: React.FC<PlayerProfileProps> = React.memo(
       >
         <div className="player-profile-main">
           <div
-            className={`player-avatar-box p${playerNumber}`}
+            className={`player-avatar-box p${playerNumber}${isActiveTurn ? " is-active-turn" : ""}`}
             data-testid={`player-avatar-${playerNumber}`}
+            data-active-turn={isActiveTurn ? "true" : "false"}
             aria-hidden="true"
           >
             <svg
               className="player-avatar-svg"
               viewBox="0 0 40 40"
-              width="28"
-              height="28"
+              width="24"
+              height="24"
               focusable="false"
             >
               <circle cx="20" cy="14" r="6.2" />
               <path d="M9.5 32.5c0-5.8 4.7-9.5 10.5-9.5s10.5 3.7 10.5 9.5" />
             </svg>
-            {isAI && <span className="player-ai-chip">AI</span>}
           </div>
 
           <span
@@ -110,15 +109,6 @@ export const PlayerProfile: React.FC<PlayerProfileProps> = React.memo(
           >
             {label}
           </span>
-
-          {isActiveTurn && (
-            <span
-              className="player-turn-pill"
-              data-testid={`player-turn-badge-${playerNumber}`}
-            >
-              {turnBadgeText}
-            </span>
-          )}
 
           {isEliminated && (
             <span

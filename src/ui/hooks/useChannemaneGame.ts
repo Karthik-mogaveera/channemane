@@ -282,6 +282,7 @@ export function useChannemaneGame(
       if (turnNotificationTimeoutRef.current) {
         clearTimeout(turnNotificationTimeoutRef.current);
         turnNotificationTimeoutRef.current = null;
+        lastNotifiedTurnIdRef.current = 0;
       }
       expertAIClient.cancelPendingSearch();
     };

@@ -14,6 +14,7 @@ import {
   BoardCamera,
   CAMERA_FOV_DEG,
   type BoardCameraMode,
+  type CameraViewportPadding,
 } from "./scene/BoardCamera";
 import { SceneEnvironment } from "./scene/SceneEnvironment";
 import { Board } from "./board/Board";
@@ -48,6 +49,7 @@ export interface Board3DProps {
   cameraMode?: BoardCameraMode;
   onCameraModeChange?: (mode: BoardCameraMode) => void;
   showControls?: boolean;
+  cameraViewportPadding?: CameraViewportPadding;
   onSelectPit: (pitId: number) => void;
   onConfirmContinuation?: (pitId: number) => void;
   onConfirmCapture?: (pitId: number) => void;
@@ -155,6 +157,7 @@ export const Board3D: React.FC<Board3DProps> = ({
   cameraMode: controlledCameraMode,
   onCameraModeChange,
   showControls = true,
+  cameraViewportPadding,
   onSelectPit,
   onConfirmContinuation,
   onConfirmCapture,
@@ -375,6 +378,10 @@ export const Board3D: React.FC<Board3DProps> = ({
       <div
         className="board-3d-canvas-stage"
         data-testid="board-3d-canvas-stage"
+        data-pad-top={cameraViewportPadding?.top ?? 0}
+        data-pad-bottom={cameraViewportPadding?.bottom ?? 0}
+        data-pad-left={cameraViewportPadding?.left ?? 0}
+        data-pad-right={cameraViewportPadding?.right ?? 0}
         onPointerDownCapture={handleCanvasPointerDownCapture}
         onPointerMoveCapture={handleCanvasPointerMoveCapture}
         onPointerUpCapture={handleCanvasPointerUpCapture}
@@ -399,7 +406,11 @@ export const Board3D: React.FC<Board3DProps> = ({
           }}
         >
           {/* Single Switchable Camera System (Side / Top / 360° Orbit) */}
-          <BoardCamera mode={cameraMode} playerCount={visualState.playerCount} />
+          <BoardCamera
+            mode={cameraMode}
+            playerCount={visualState.playerCount}
+            viewportPadding={cameraViewportPadding}
+          />
 
           {/* Studio Natural Wood Lighting */}
           <Lighting playerCount={visualState.playerCount} />

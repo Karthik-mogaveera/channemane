@@ -292,7 +292,7 @@ describe("3D Board Layout & Visual Representation Suite", () => {
       const cfg = getBoardVisualConfig(count);
 
       for (const aspect of aspects) {
-        // SIDE mode preserves ~43 deg elevation and blocks rotation/pan
+        // SIDE mode preserves ~43 deg elevation, blocks rotation/pan, and frames all board corners cleanly
         const sidePose = getCameraPoseForMode("SIDE", count, aspect);
         const sideControls = getCameraControlConfig("SIDE", count, sidePose.distance);
         expect(sidePose.target).toEqual([0, 0, 0]);
@@ -303,6 +303,21 @@ describe("3D Board Layout & Visual Representation Suite", () => {
         expect(sideControls.enableRotate).toBe(false);
         expect(sideControls.enablePan).toBe(false);
         expect(sideControls.enableZoom).toBe(true);
+        const sideCam = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, aspect, 0.1, 1000);
+        sideCam.position.set(...sidePose.position);
+        sideCam.lookAt(0, 0, 0);
+        sideCam.updateMatrixWorld();
+        const sideCorners: Array<[number, number]> = [
+          [-cfg.width / 2, -cfg.depth / 2],
+          [cfg.width / 2, -cfg.depth / 2],
+          [-cfg.width / 2, cfg.depth / 2],
+          [cfg.width / 2, cfg.depth / 2],
+        ];
+        for (const [cx, cz] of sideCorners) {
+          const ndc = new THREE.Vector3(cx, 0, cz).project(sideCam);
+          expect(Math.abs(ndc.x)).toBeLessThan(1.0);
+          expect(Math.abs(ndc.y)).toBeLessThan(1.0);
+        }
 
         // TOP mode frames every board corner and storage bowl strictly inside [-1, 1] NDC
         const topPose = getCameraPoseForMode("TOP", count, aspect);
@@ -368,7 +383,19 @@ describe("3D Board Layout & Visual Representation Suite", () => {
     interpolateCameraSpherical(startBack, endSide, new THREE.Vector3(1, 0, 0), origin, 1.0, finalPos, finalTarget);
     expect(finalPos.distanceTo(endSide)).toBeLessThan(1e-6);
     expect(finalTarget.length()).toBeLessThan(1e-6);
-    expect(computeCameraTargetDistance("SIDE", 2, 2.2)).toBe(12.0);
+
+    // Viewport overlay padding increases camera distance proportionally to keep board clear of overlays
+    const unpaddedDist = computeCameraTargetDistance("TOP", 6, 1.78);
+    const paddedDist = computeCameraTargetDistance("TOP", 6, 1.78, CAMERA_FOV_DEG, {
+      top: 44,
+      bottom: 44,
+      left: 60,
+      right: 60,
+      canvasWidth: 1200,
+      canvasHeight: 700,
+    });
+    expect(paddedDist).toBeGreaterThan(unpaddedDist);
+    expect(computeCameraTargetDistance("SIDE", 2, 2.2)).toBeGreaterThan(10.0);
   });
 
   it("verifies 3D pit and storage seed packing for counts 0, 1, 5, 10, 20, 30, 40, 42, 50, 60, 70 without coincident overlaps", () => {

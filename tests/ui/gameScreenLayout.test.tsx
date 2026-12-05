@@ -123,8 +123,12 @@ describe("Adaptive Multiplayer Game Screen Layout (2P–6P)", () => {
     // Capture adds 6 -> P1 storage updates to 40, turn advances to Player 2!
     expect(screen.getByTestId("player-storage-1")).toHaveTextContent("40");
     expect(screen.getByTestId("player-card-2")).toHaveClass("active");
-    expect(screen.getByTestId("player-turn-badge-2")).toHaveTextContent("YOUR TURN");
+    expect(screen.getByTestId("player-avatar-2")).toHaveClass("is-active-turn");
+    expect(screen.getByTestId("player-avatar-2")).toHaveAttribute("data-active-turn", "true");
     expect(screen.getByTestId("player-card-1")).not.toHaveClass("active");
+    expect(screen.getByTestId("player-avatar-1")).not.toHaveClass("is-active-turn");
+    expect(screen.queryByTestId("player-turn-badge-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("player-turn-badge-2")).not.toBeInTheDocument();
   });
 
   it("highlights only the active player across all 6 players and marks eliminated players cleanly without reactivating them", () => {
@@ -137,22 +141,28 @@ describe("Adaptive Multiplayer Game Screen Layout (2P–6P)", () => {
       <App initialScreen="GAME" initialGameMode="local" initialGameState={state} />
     );
 
-    // Player 4 (slot middle-left) holds the turn highlight and explicit badge
+    // Player 4 (slot middle-left) holds the turn highlight via avatar glow & aria-current (no text turn badge)
     const p4Card = screen.getByTestId("player-card-4");
+    const p4Avatar = screen.getByTestId("player-avatar-4");
     expect(p4Card).toHaveClass("active");
     expect(p4Card).toHaveAttribute("aria-current", "true");
-    expect(screen.getByTestId("player-turn-badge-4")).toHaveTextContent("YOUR TURN");
+    expect(p4Avatar).toHaveClass("is-active-turn");
+    expect(p4Avatar).toHaveAttribute("data-active-turn", "true");
+    expect(screen.queryByTestId("player-turn-badge-4")).not.toBeInTheDocument();
 
     // Eliminated players show Eliminated indicator cleanly and never hold active turn highlight
     for (const elimNum of [2, 5]) {
       const elimCard = screen.getByTestId(`player-card-${elimNum}`);
+      const elimAvatar = screen.getByTestId(`player-avatar-${elimNum}`);
       expect(elimCard).toHaveClass("is-eliminated");
       expect(elimCard).not.toHaveClass("active");
+      expect(elimAvatar).not.toHaveClass("is-active-turn");
       expect(screen.getByTestId(`player-eliminated-${elimNum}`)).toHaveTextContent("Eliminated");
     }
 
     // Other active waiting players remain visible & non-active
     expect(screen.getByTestId("player-card-1")).not.toHaveClass("active");
+    expect(screen.getByTestId("player-avatar-1")).not.toHaveClass("is-active-turn");
     expect(screen.queryByTestId("player-turn-badge-1")).not.toBeInTheDocument();
   });
 

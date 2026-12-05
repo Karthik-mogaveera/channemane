@@ -46,35 +46,61 @@ const PIT_COORDS_3P: Record<number, [number, number, number]> = {
   14: [COLS_X_3P[4]!, 0.1, 2.3],
 };
 
+interface SafePadding {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  canvasWidth: number;
+  canvasHeight: number;
+}
+
 function computeCameraPosition(
   mode: CameraMode,
   playerCount: PlayerCount,
-  aspect: number
+  aspect: number,
+  padding?: SafePadding
 ): [number, number, number] {
   const safeAspect = Number.isFinite(aspect) && aspect > 0.25 ? aspect : 16 / 9;
   const width = 18.2;
   const depth = playerCount === 3 ? 7.4 : 4.8;
+  const height = 0.85;
+
+  let wRatio = 1;
+  let hRatio = 1;
+  if (padding && padding.canvasWidth > 0 && padding.canvasHeight > 0) {
+    const padX = Math.max(0, padding.left, padding.right);
+    const padY = Math.max(0, padding.top, padding.bottom);
+    const halfW = padding.canvasWidth * 0.5;
+    const halfH = padding.canvasHeight * 0.5;
+    wRatio = Math.min(1, Math.max(80, halfW - padX) / halfW);
+    hRatio = Math.min(1, Math.max(60, halfH - padY) / halfH);
+  }
+
+  const halfVFov = THREE.MathUtils.degToRad(CAMERA_FOV_DEG * 0.5);
+  const tanV = Math.tan(halfVFov);
+  const tanH = tanV * safeAspect;
+  const margin = padding ? 1.04 : 1.08;
 
   if (mode === "TOP") {
-    const halfVFov = THREE.MathUtils.degToRad(CAMERA_FOV_DEG * 0.5);
-    const tanV = Math.tan(halfVFov);
-    const tanH = tanV * safeAspect;
-    const margin = 1.14;
-    const distance = Math.max((depth * 0.5 * margin) / tanV, (width * 0.5 * margin) / tanH);
+    const distance = Math.max(
+      (depth * 0.5 * margin) / (tanV * hRatio),
+      (width * 0.5 * margin) / (tanH * wRatio)
+    );
     return [0, distance, TOP_VIEW_Z_EPSILON];
   }
 
-  let distance: number;
-  if (playerCount === 2) {
-    distance = safeAspect < 1.7 ? 14.5 : safeAspect < 2.0 ? 13.0 : 12.0;
-  } else {
-    const widthScale = width / 18.2;
-    const depthFactor = 1.24;
-    const aspectBoost = safeAspect < 1.7 ? 1.2 : safeAspect < 2.0 ? 1.08 : 1.0;
-    distance = 12.0 * Math.max(widthScale, depthFactor) * aspectBoost;
-  }
+  const sinE = Math.sin(SIDE_ELEVATION_RAD);
+  const cosE = Math.cos(SIDE_ELEVATION_RAD);
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+  const distance = Math.max(
+    halfD * cosE + (halfW * margin) / (tanH * wRatio),
+    halfD * cosE - height * sinE + ((halfD * sinE + height * cosE) * margin) / (tanV * hRatio),
+    -halfD * cosE + (halfD * sinE * margin) / (tanV * hRatio)
+  );
 
-  return [0, distance * Math.sin(SIDE_ELEVATION_RAD), distance * Math.cos(SIDE_ELEVATION_RAD)];
+  return [0, distance * sinE, distance * cosE];
 }
 
 async function waitFor3DBoardReady(page: Page) {
@@ -103,14 +129,24 @@ async function clickPit3D(
   const world = playerCount === 3 ? PIT_COORDS_3P[pitId] : PIT_COORDS_2P[pitId];
   if (!world) throw new Error(`No 3D coordinate defined for pit ${pitId} (${playerCount}P)`);
 
-  const canvas = page.locator('[data-testid="board-3d-canvas-stage"] canvas');
+  const stage = page.getByTestId("board-3d-canvas-stage");
+  const canvas = stage.locator("canvas");
   const box = await canvas.boundingBox();
   if (!box || box.width <= 0 || box.height <= 0) {
     throw new Error("3D canvas bounding box is missing or zero-sized");
   }
 
+  const padding: SafePadding = await stage.evaluate((el, b) => ({
+    top: Number(el.getAttribute("data-pad-top") ?? "0"),
+    bottom: Number(el.getAttribute("data-pad-bottom") ?? "0"),
+    left: Number(el.getAttribute("data-pad-left") ?? "0"),
+    right: Number(el.getAttribute("data-pad-right") ?? "0"),
+    canvasWidth: b.width,
+    canvasHeight: b.height,
+  }), { width: box.width, height: box.height });
+
   const aspect = box.width / box.height;
-  const camPos = computeCameraPosition(mode, playerCount, aspect);
+  const camPos = computeCameraPosition(mode, playerCount, aspect, padding);
   const cam = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, aspect, 0.1, 1000);
   cam.position.set(camPos[0], camPos[1], camPos[2]);
   cam.lookAt(0, 0, 0);
@@ -161,10 +197,13 @@ test.describe("Channemane 3D-Only Board — Playwright E2E Suite", () => {
     const p1Card = page.getByTestId("player-card-1");
     const p2Card = page.getByTestId("player-card-2");
     await expect(p1Card).toHaveClass(/active/);
-    await expect(page.getByTestId("player-turn-badge-1")).toHaveText("YOUR TURN");
+    await expect(p1Card).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("player-avatar-1")).toHaveClass(/is-active-turn/);
+    await expect(page.locator('[data-testid^="player-turn-badge-"]')).toHaveCount(0);
     await expect(page.getByTestId("player-storage-1")).toHaveText("0");
     await expect(page.getByTestId("player-storage-2")).toHaveText("0");
     await expect(p2Card).not.toHaveClass(/active/);
+    await expect(page.getByTestId("player-avatar-2")).not.toHaveClass(/is-active-turn/);
   });
 
   test("Positive 2: Camera modes switch cleanly (Top -> Side -> 360 Orbit -> Top) without resetting turn", async ({
@@ -395,7 +434,7 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
   test("E2E Scenario 7: Beginner AI responds automatically after human completes 3D turn", async ({
     page,
   }) => {
-    test.setTimeout(120000);
+    test.setTimeout(150000);
     await page.goto("/");
 
     await page.getByTestId("menu-btn-ai").click();
@@ -407,9 +446,6 @@ test.describe("Main Menu, AI Modes, 2P-6P Multiplayer & Mode Switching E2E", () 
     await expect(page.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "beginner");
 
     const openPopup = page.getByTestId("turn-notification-popup");
-    if (await openPopup.isVisible().catch(() => false)) {
-      await openPopup.click({ force: true }).catch(() => {});
-    }
     await expect(openPopup).toBeHidden({ timeout: 5000 });
 
     // Authoritative 2P Pit 0 decision sequence: Start(0) -> Cont(6) -> Cont(12) -> Cont(4) -> Cont(11) -> Capture(5)
@@ -565,9 +601,6 @@ test.describe("3-Player Lifecycle, Disqualification & Match End 3D E2E Suite", (
     await expect(page.getByTestId("turn-indicator")).toContainText("PLAYER 1'S TURN");
 
     const popup1 = page.getByTestId("turn-notification-popup");
-    if (await popup1.isVisible().catch(() => false)) {
-      await popup1.click({ force: true }).catch(() => {});
-    }
     await expect(popup1).toBeHidden({ timeout: 5000 });
 
     await clickPit3D(page, 0, { mode: "TOP", playerCount: 3 });

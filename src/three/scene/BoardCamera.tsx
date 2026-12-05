@@ -43,40 +43,73 @@ export interface CameraControlConfig {
   maxDistance: number;
 }
 
+export interface CameraViewportPadding {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+  canvasWidth?: number;
+  canvasHeight?: number;
+}
+
 /**
- * Computes responsive camera distance for the requested mode, player count, and viewport aspect.
+ * Computes responsive camera distance for the requested mode, player count, viewport aspect,
+ * and optional overlay safe-area padding using actual board world dimensions.
  */
 export function computeCameraTargetDistance(
   mode: BoardCameraMode,
   playerCount: SupportedPlayerCount,
   aspect: number,
-  fovDeg: number = CAMERA_FOV_DEG
+  fovDeg: number = CAMERA_FOV_DEG,
+  viewportPadding?: CameraViewportPadding
 ): number {
   const safeAspect = Number.isFinite(aspect) && aspect > 0.25 ? aspect : 16 / 9;
   const cfg = getBoardVisualConfig(playerCount);
 
+  let wRatio = 1;
+  let hRatio = 1;
+  if (
+    viewportPadding &&
+    viewportPadding.canvasWidth &&
+    viewportPadding.canvasHeight &&
+    viewportPadding.canvasWidth > 0 &&
+    viewportPadding.canvasHeight > 0
+  ) {
+    const padX = Math.max(0, viewportPadding.left ?? 0, viewportPadding.right ?? 0);
+    const padY = Math.max(0, viewportPadding.top ?? 0, viewportPadding.bottom ?? 0);
+    const halfW = viewportPadding.canvasWidth * 0.5;
+    const halfH = viewportPadding.canvasHeight * 0.5;
+    wRatio = Math.min(1, Math.max(80, halfW - padX) / halfW);
+    hRatio = Math.min(1, Math.max(60, halfH - padY) / halfH);
+  }
+
+  const halfVFovRad = THREE.MathUtils.degToRad(fovDeg * 0.5);
+  const tanHalfV = Math.tan(halfVFovRad);
+  const tanHalfH = tanHalfV * safeAspect;
+  const hasExplicitPadding = Boolean(
+    viewportPadding && viewportPadding.canvasWidth && viewportPadding.canvasHeight
+  );
+  const marginFactor = hasExplicitPadding ? 1.04 : playerCount >= 5 ? 1.06 : 1.08;
+
   if (mode === "TOP") {
-    const halfVFovRad = THREE.MathUtils.degToRad(fovDeg * 0.5);
-    const tanHalfV = Math.tan(halfVFovRad);
-    const tanHalfH = tanHalfV * safeAspect;
-    // Breathing room keeps outer bevels, rim edges, and all storage bowls unclipped
-    const marginFactor = playerCount >= 5 ? 1.12 : 1.14;
-    const distV = (cfg.depth * 0.5 * marginFactor) / tanHalfV;
-    const distH = (cfg.width * 0.5 * marginFactor) / tanHalfH;
+    const distV = (cfg.depth * 0.5 * marginFactor) / (tanHalfV * hRatio);
+    const distH = (cfg.width * 0.5 * marginFactor) / (tanHalfH * wRatio);
     return Math.max(distV, distH);
   }
 
-  // SIDE and starting ORBIT preserve original responsive framing
-  if (playerCount === 2) {
-    if (safeAspect < 1.7) return 14.5;
-    if (safeAspect < 2.0) return 13.0;
-    return 12.0;
-  }
+  // Analytical perspective framing for angled SIDE and starting ORBIT views using board dimensions
+  const sinE = Math.sin(SIDE_ELEVATION_RAD);
+  const cosE = Math.cos(SIDE_ELEVATION_RAD);
+  const halfW = cfg.width * 0.5;
+  const halfD = cfg.depth * 0.5;
+  const slabH = cfg.height;
 
-  const widthScale = cfg.width / 18.2;
-  const depthFactor = playerCount >= 5 ? 1.54 : playerCount === 4 ? 1.32 : 1.24;
-  const aspectBoost = safeAspect < 1.7 ? 1.2 : safeAspect < 2.0 ? 1.08 : 1.0;
-  return 12.0 * Math.max(widthScale, depthFactor) * aspectBoost;
+  const distHFront = halfD * cosE + (halfW * marginFactor) / (tanHalfH * wRatio);
+  const distVFront =
+    halfD * cosE - slabH * sinE + ((halfD * sinE + slabH * cosE) * marginFactor) / (tanHalfV * hRatio);
+  const distVBack = -halfD * cosE + (halfD * sinE * marginFactor) / (tanHalfV * hRatio);
+
+  return Math.max(distHFront, distVFront, distVBack);
 }
 
 /**
@@ -86,9 +119,10 @@ export function getCameraPoseForMode(
   mode: BoardCameraMode,
   playerCount: SupportedPlayerCount,
   aspect: number,
-  fovDeg: number = CAMERA_FOV_DEG
+  fovDeg: number = CAMERA_FOV_DEG,
+  viewportPadding?: CameraViewportPadding
 ): CameraPose {
-  const distance = computeCameraTargetDistance(mode, playerCount, aspect, fovDeg);
+  const distance = computeCameraTargetDistance(mode, playerCount, aspect, fovDeg, viewportPadding);
 
   if (mode === "TOP") {
     return {
@@ -195,11 +229,13 @@ export function interpolateCameraSpherical(
 export interface BoardCameraProps {
   mode?: BoardCameraMode;
   playerCount?: SupportedPlayerCount;
+  viewportPadding?: CameraViewportPadding;
 }
 
 export const BoardCamera: React.FC<BoardCameraProps> = ({
   mode = "TOP",
   playerCount = 2,
+  viewportPadding,
 }) => {
   const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -208,7 +244,20 @@ export const BoardCamera: React.FC<BoardCameraProps> = ({
   const transitionTweenRef = useRef<gsap.core.Tween | null>(null);
 
   const aspect = size.width / Math.max(1, size.height);
-  const targetPose = getCameraPoseForMode(mode, playerCount, aspect, CAMERA_FOV_DEG);
+  const effectivePadding: CameraViewportPadding | undefined = viewportPadding
+    ? {
+        ...viewportPadding,
+        canvasWidth: viewportPadding.canvasWidth ?? size.width,
+        canvasHeight: viewportPadding.canvasHeight ?? size.height,
+      }
+    : undefined;
+  const targetPose = getCameraPoseForMode(
+    mode,
+    playerCount,
+    aspect,
+    CAMERA_FOV_DEG,
+    effectivePadding
+  );
   const controlConfig = getCameraControlConfig(mode, playerCount, targetPose.distance);
 
   useLayoutEffect(() => {

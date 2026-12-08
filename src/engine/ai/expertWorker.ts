@@ -45,7 +45,16 @@ export interface WorkerMasterResponse {
   diagnostics: MasterSearchDiagnostics;
 }
 
-export type WorkerAIResponse = WorkerExpertResponse | WorkerMasterResponse;
+export interface WorkerErrorResponse {
+  type: "AI_SEARCH_ERROR";
+  requestId: number;
+  error: string;
+}
+
+export type WorkerAIResponse =
+  | WorkerExpertResponse
+  | WorkerMasterResponse
+  | WorkerErrorResponse;
 
 // Self-contained message listener in Worker scope
 if (typeof self !== "undefined" && typeof (self as unknown as Worker).postMessage === "function") {
@@ -53,35 +62,44 @@ if (typeof self !== "undefined" && typeof (self as unknown as Worker).postMessag
     const message = event.data;
     if (!message) return;
 
-    if (message.type === "EVALUATE_EXPERT_MOVE") {
-      const result = selectExpertMove(
-        message.state,
-        message.player,
-        message.config
-      );
+    try {
+      if (message.type === "EVALUATE_EXPERT_MOVE") {
+        const result = selectExpertMove(
+          message.state,
+          message.player,
+          message.config
+        );
 
-      const response: WorkerExpertResponse = {
-        type: "EXPERT_MOVE_RESULT",
+        const response: WorkerExpertResponse = {
+          type: "EXPERT_MOVE_RESULT",
+          requestId: message.requestId,
+          pitId: result.pitId,
+          diagnostics: result.diagnostics,
+        };
+
+        self.postMessage(response);
+      } else if (message.type === "EVALUATE_MASTER_MOVE") {
+        const result = selectMasterMove(
+          message.state,
+          message.player,
+          message.config
+        );
+
+        const response: WorkerMasterResponse = {
+          type: "MASTER_MOVE_RESULT",
+          requestId: message.requestId,
+          pitId: result.pitId,
+          diagnostics: result.diagnostics,
+        };
+
+        self.postMessage(response);
+      }
+    } catch (err) {
+      const response: WorkerErrorResponse = {
+        type: "AI_SEARCH_ERROR",
         requestId: message.requestId,
-        pitId: result.pitId,
-        diagnostics: result.diagnostics,
+        error: err instanceof Error ? err.message : String(err),
       };
-
-      self.postMessage(response);
-    } else if (message.type === "EVALUATE_MASTER_MOVE") {
-      const result = selectMasterMove(
-        message.state,
-        message.player,
-        message.config
-      );
-
-      const response: WorkerMasterResponse = {
-        type: "MASTER_MOVE_RESULT",
-        requestId: message.requestId,
-        pitId: result.pitId,
-        diagnostics: result.diagnostics,
-      };
-
       self.postMessage(response);
     }
   };

@@ -23,11 +23,21 @@ import {
 } from "../constants";
 import type { GameState, Player } from "../types";
 import type {
+  AISearchStatus,
   ExpertEvaluationWeights,
   ExpertSearchConfig,
   ExpertSearchDiagnostics,
   TTEntry,
 } from "./types";
+import {
+  getComprehensiveGameStateKey,
+  getLegalStartingPits,
+  getPlayerStateRecord,
+  getTwoPlayerOpponent,
+  MAX_TT_ENTRIES,
+  setBoundedTTEntry,
+  simulateTurnWithBonuses,
+} from "./shared";
 
 export const DEFAULT_EXPERT_WEIGHTS: ExpertEvaluationWeights = {
   matchWin: 1_000_000,
@@ -63,12 +73,7 @@ export const DEFAULT_EXPERT_CONFIG: Required<ExpertSearchConfig> = {
  * Includes pit seeds, open/closed status, bonus availability, storage totals, active player, phase, and round.
  */
 export function getGameStateKey(state: GameState): string {
-  let pitStr = "";
-  for (let i = 0; i < 14; i++) {
-    const p = state.pits[i];
-    pitStr += `${p.seeds}${p.status === "OPEN" ? "O" : "C"}${p.bonusAvailable ? "B" : ""},`;
-  }
-  return `r:${state.round}|p:${state.phase}|tp:${state.turnPhase}|c:${state.currentPlayer}|s:${state.players.player1.storage}_${state.players.player2.storage}|${pitStr}`;
+  return getComprehensiveGameStateKey(state);
 }
 
 /**
@@ -86,9 +91,11 @@ export function evaluatePosition(
   weights: ExpertEvaluationWeights = DEFAULT_EXPERT_WEIGHTS,
   depth: number = 0
 ): number {
-  const opponent: Player = player === "PLAYER_1" ? "PLAYER_2" : "PLAYER_1";
-  const playerKey = player === "PLAYER_1" ? "player1" : "player2";
-  const oppKey = opponent === "PLAYER_1" ? "player1" : "player2";
+  const opponent: Player = getTwoPlayerOpponent(player);
+  const pRecord = getPlayerStateRecord(state, player);
+  const oRecord = getPlayerStateRecord(state, opponent);
+  const pStorage = pRecord?.storage ?? 0;
+  const oStorage = oRecord?.storage ?? 0;
 
   // Tier 1: Match Outcome (Highest Priority)
   if (state.phase === "MATCH_END" || (state.phase === "ROUND_SETTLEMENT" && isMatchOver(state))) {
@@ -98,8 +105,6 @@ export function evaluatePosition(
     if (state.winner === opponent) {
       return -weights.matchWin + depth;
     }
-    const pStorage = state.players[playerKey].storage;
-    const oStorage = state.players[oppKey].storage;
     if (pStorage >= 5 && oStorage < 5) {
       return weights.matchWin - depth;
     }
@@ -112,8 +117,12 @@ export function evaluatePosition(
   // Tier 2: Round Outcome (Settlement & Next Round Preparation)
   let roundScore = 0;
   if (state.phase === "ROUND_SETTLEMENT") {
-    const pStorage = state.players[playerKey].storage;
-    const oStorage = state.players[oppKey].storage;
+    if (pStorage < 5 && oStorage >= 5) {
+      return -weights.matchWin + depth;
+    }
+    if (oStorage < 5 && pStorage >= 5) {
+      return weights.matchWin - depth;
+    }
     if (pStorage > oStorage) {
       roundScore += weights.roundWin;
     } else if (oStorage > pStorage) {
@@ -134,8 +143,6 @@ export function evaluatePosition(
   }
 
   // Tier 3: Storage Advantage
-  const pStorage = state.players[playerKey].storage;
-  const oStorage = state.players[oppKey].storage;
   const storageScore = (pStorage - oStorage) * weights.storageWeight;
 
   const playerBoardSeeds = getPlayerSideSeeds(state, player);
@@ -302,6 +309,7 @@ function getMinimaxCandidateMoves(
 
 interface SearchContext {
   deadline: number;
+  allowInterrupt: boolean;
   interrupted: boolean;
   nodesEvaluated: number;
   ttHits: number;
@@ -312,12 +320,27 @@ interface SearchContext {
   useTT: boolean;
 }
 
+function scoreToTT(score: number, ply: number, matchWinScore: number): number {
+  const mateThreshold = matchWinScore - 10_000;
+  if (score >= mateThreshold) return score + ply;
+  if (score <= -mateThreshold) return score - ply;
+  return score;
+}
+
+function scoreFromTT(score: number, ply: number, matchWinScore: number): number {
+  const mateThreshold = matchWinScore - 10_000;
+  if (score >= mateThreshold) return score - ply;
+  if (score <= -mateThreshold) return score + ply;
+  return score;
+}
+
 /**
- * Minimax search with Alpha-Beta pruning, TT caching, and tactical extension.
+ * Minimax search with Alpha-Beta pruning, bounded TT caching, and tactical extension.
  */
 function minimax(
   state: GameState,
   depth: number,
+  ply: number,
   alpha: number,
   beta: number,
   originalPlayer: Player,
@@ -327,7 +350,7 @@ function minimax(
   context.nodesEvaluated++;
 
   // Periodic time check
-  if ((context.nodesEvaluated & 63) === 0) {
+  if (context.allowInterrupt && (context.nodesEvaluated & 15) === 0) {
     if (Date.now() >= context.deadline) {
       context.interrupted = true;
       return 0;
@@ -343,16 +366,17 @@ function minimax(
       ttBestMove = entry.bestMove;
       if (entry.depth >= depth) {
         context.ttHits++;
+        const cachedScore = scoreFromTT(entry.score, ply, context.weights.matchWin);
         if (entry.type === "EXACT") {
-          return entry.score;
+          return cachedScore;
         }
         if (entry.type === "LOWERBOUND") {
-          alpha = Math.max(alpha, entry.score);
+          alpha = Math.max(alpha, cachedScore);
         } else if (entry.type === "UPPERBOUND") {
-          beta = Math.min(beta, entry.score);
+          beta = Math.min(beta, cachedScore);
         }
         if (alpha >= beta) {
-          return entry.score;
+          return cachedScore;
         }
       }
     }
@@ -360,10 +384,10 @@ function minimax(
 
   // Terminal state check
   if (state.phase === "MATCH_END" || (state.phase === "ROUND_SETTLEMENT" && isMatchOver(state))) {
-    return evaluatePosition(state, originalPlayer, context.weights, depth);
+    return evaluatePosition(state, originalPlayer, context.weights, ply);
   }
   if (state.phase === "ROUND_SETTLEMENT") {
-    return evaluatePosition(state, originalPlayer, context.weights, depth);
+    return evaluatePosition(state, originalPlayer, context.weights, ply);
   }
 
   // Depth horizon check
@@ -379,6 +403,7 @@ function minimax(
         return minimax(
           state,
           1,
+          ply,
           alpha,
           beta,
           originalPlayer,
@@ -387,7 +412,7 @@ function minimax(
         );
       }
     }
-    return evaluatePosition(state, originalPlayer, context.weights, depth);
+    return evaluatePosition(state, originalPlayer, context.weights, ply);
   }
 
   const currentPlayer = state.currentPlayer;
@@ -396,24 +421,24 @@ function minimax(
 
   if (candidateMoves.length === 0) {
     // No legal moves: evaluated as terminal or auto-pass outcome
-    return evaluatePosition(state, originalPlayer, context.weights, depth);
+    return evaluatePosition(state, originalPlayer, context.weights, ply);
   }
 
   const originalAlpha = alpha;
+  const originalBeta = beta;
   let bestScore = isMaximizing ? -Infinity : Infinity;
   let bestMove: number | null = candidateMoves[0];
 
   for (const pitId of candidateMoves) {
-    const nextState = cloneGameState(state);
-    const turnResult = playTurn(nextState, pitId);
-
-    if (!turnResult.success) {
+    const outcome = simulateTurnWithBonuses(state, pitId, originalPlayer);
+    if (!outcome) {
       continue;
     }
 
     const score = minimax(
-      nextState,
+      outcome.state,
       depth - 1,
+      ply + 1,
       alpha,
       beta,
       originalPlayer,
@@ -446,20 +471,25 @@ function minimax(
     }
   }
 
-  // Store in Transposition Table
+  // Store in bounded Transposition Table with accurate original alpha/beta bounds
   if (stateKey && context.useTT && !context.interrupted) {
     let type: "EXACT" | "LOWERBOUND" | "UPPERBOUND" = "EXACT";
     if (bestScore <= originalAlpha) {
       type = "UPPERBOUND";
-    } else if (bestScore >= beta) {
+    } else if (bestScore >= originalBeta) {
       type = "LOWERBOUND";
     }
-    context.tt.set(stateKey, {
-      depth,
-      score: bestScore,
-      type,
-      bestMove,
-    });
+    setBoundedTTEntry(
+      context.tt,
+      stateKey,
+      {
+        depth,
+        score: scoreToTT(bestScore, ply, context.weights.matchWin),
+        type,
+        bestMove,
+      },
+      MAX_TT_ENTRIES
+    );
   }
 
   return bestScore;
@@ -516,14 +546,14 @@ export function selectExpertMove(
         ttEntries: 0,
         timeSpentMs: 0,
         iterationHistory: [],
+        searchStatus: "TERMINAL",
+        interrupted: false,
+        usedFallback: false,
       },
     };
   }
 
-  const legalPits = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === player && pit.status === "OPEN" && pit.seeds > 0;
-  });
+  const legalPits = getLegalStartingPits(state, player);
 
   if (legalPits.length === 0) {
     return {
@@ -537,6 +567,9 @@ export function selectExpertMove(
         ttEntries: 0,
         timeSpentMs: Date.now() - startTime,
         iterationHistory: [],
+        searchStatus: "NO_LEGAL_MOVES",
+        interrupted: false,
+        usedFallback: false,
       },
     };
   }
@@ -562,6 +595,9 @@ export function selectExpertMove(
             timeMs: Date.now() - startTime,
           },
         ],
+        searchStatus: "SINGLE_LEGAL_MOVE",
+        interrupted: false,
+        usedFallback: false,
       },
     };
   }
@@ -593,6 +629,7 @@ export function selectExpertMove(
 
   const context: SearchContext = {
     deadline,
+    allowInterrupt: false,
     interrupted: false,
     nodesEvaluated: 0,
     ttHits: 0,
@@ -606,35 +643,52 @@ export function selectExpertMove(
   let bestCompletedMove: number = legalPits[0];
   let bestCompletedScore = -Infinity;
   let completedDepth = 0;
+  let interrupted = false;
   const iterationHistory: ExpertSearchDiagnostics["iterationHistory"] = [];
 
-  // Scored candidate moves for root iteration
+  // Scored candidate moves from the deepest fully completed root iteration
   let rootCandidates: Array<{ pitId: number; score: number }> = [];
+  const initialOrderedMoves = getOrderedCandidateMoves(state, player, null);
+  bestCompletedMove = initialOrderedMoves[0] ?? legalPits[0];
 
   // Iterative Deepening Loop
   for (let currentDepth = 1; currentDepth <= maxDepth; currentDepth++) {
+    // Do not start depth >= 2 if deadline already expired
+    if (currentDepth > 1 && Date.now() >= deadline) {
+      interrupted = true;
+      break;
+    }
+
     const iterStartTime = Date.now();
+    context.allowInterrupt = currentDepth > 1;
+    context.interrupted = false;
+
     let iterBestMove: number | null = null;
     let iterBestScore = -Infinity;
     let alpha = -Infinity;
     const beta = Infinity;
     const currentIterCandidates: Array<{ pitId: number; score: number }> = [];
 
-    // Order candidate moves using TT best move from previous iteration
-    const orderedMoves = getOrderedCandidateMoves(
-      state,
-      player,
-      bestCompletedMove
-    );
+    const orderedMoves =
+      currentDepth === 1 || rootCandidates.length === 0
+        ? initialOrderedMoves
+        : [...rootCandidates]
+            .sort((a, b) => b.score - a.score)
+            .map((c) => c.pitId);
 
     for (const pitId of orderedMoves) {
-      const nextState = cloneGameState(state);
-      const turnRes = playTurn(nextState, pitId);
-      if (!turnRes.success) continue;
+      if (context.allowInterrupt && Date.now() >= deadline) {
+        context.interrupted = true;
+        break;
+      }
+
+      const outcome = simulateTurnWithBonuses(state, pitId, player);
+      if (!outcome) continue;
 
       const score = minimax(
-        nextState,
+        outcome.state,
         currentDepth - 1,
+        1,
         alpha,
         beta,
         player,
@@ -642,7 +696,7 @@ export function selectExpertMove(
         maxExtensions
       );
 
-      if (context.interrupted && currentDepth > minDepth) {
+      if (context.interrupted) {
         break;
       }
 
@@ -655,44 +709,49 @@ export function selectExpertMove(
       alpha = Math.max(alpha, iterBestScore);
     }
 
-    // Only commit the iteration if it finished without interruption (or was mandatory minDepth)
-    if (!context.interrupted || currentDepth <= minDepth) {
-      if (iterBestMove !== null) {
-        bestCompletedMove = iterBestMove;
-        bestCompletedScore = iterBestScore;
-        completedDepth = currentDepth;
-        rootCandidates = currentIterCandidates;
+    if (context.interrupted) {
+      interrupted = true;
+      break;
+    }
 
-        if (useTT) {
-          const rootKey = getGameStateKey(state);
-          context.tt.set(rootKey, {
+    if (iterBestMove !== null) {
+      bestCompletedMove = iterBestMove;
+      bestCompletedScore = iterBestScore;
+      completedDepth = currentDepth;
+      rootCandidates = currentIterCandidates;
+
+      if (useTT) {
+        const rootKey = getGameStateKey(state);
+        setBoundedTTEntry(
+          context.tt,
+          rootKey,
+          {
             depth: currentDepth,
-            score: iterBestScore,
+            score: scoreToTT(iterBestScore, 0, mergedWeights.matchWin),
             type: "EXACT",
             bestMove: iterBestMove,
-          });
-        }
-
-        iterationHistory.push({
-          depth: currentDepth,
-          bestMove: iterBestMove,
-          score: iterBestScore,
-          nodes: context.nodesEvaluated,
-          timeMs: Date.now() - iterStartTime,
-        });
+          },
+          MAX_TT_ENTRIES
+        );
       }
-    } else {
-      // Discard incomplete iteration!
-      break;
+
+      iterationHistory.push({
+        depth: currentDepth,
+        bestMove: iterBestMove,
+        score: iterBestScore,
+        nodes: context.nodesEvaluated,
+        timeMs: Date.now() - iterStartTime,
+      });
     }
 
     // Stop early on proven forced match win / loss
-    if (Math.abs(bestCompletedScore) >= mergedWeights.matchWin - 100) {
+    if (Math.abs(bestCompletedScore) >= mergedWeights.matchWin - 10_000) {
       break;
     }
 
-    // Stop if remaining time is insufficient for another iteration
-    if (Date.now() >= deadline) {
+    // Check deadline after completing iteration; mark interrupted if target maxDepth wasn't reached
+    if (currentDepth < maxDepth && currentDepth >= minDepth && Date.now() >= deadline) {
+      interrupted = true;
       break;
     }
   }
@@ -721,12 +780,14 @@ export function selectExpertMove(
   }
 
   const timeSpentMs = Date.now() - startTime;
+  const usedFallback = completedDepth === 0;
+  const searchStatus: AISearchStatus = interrupted ? "INTERRUPTED" : "COMPLETED";
 
   return {
     pitId: finalMove,
     diagnostics: {
       bestMove: finalMove,
-      bestScore: bestCompletedScore,
+      bestScore: completedDepth > 0 ? bestCompletedScore : 0,
       completedDepth,
       nodesEvaluated: context.nodesEvaluated,
       ttHits: context.ttHits,
@@ -734,6 +795,9 @@ export function selectExpertMove(
       timeSpentMs,
       iterationHistory,
       variedFromTopMove,
+      searchStatus,
+      interrupted,
+      usedFallback,
     },
   };
 }

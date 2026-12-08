@@ -95,6 +95,14 @@ export interface ExpertSearchConfig {
   maxExtensions?: number;
 }
 
+export type AISearchStatus =
+  | "COMPLETED"
+  | "INTERRUPTED"
+  | "NO_LEGAL_MOVES"
+  | "TERMINAL"
+  | "SINGLE_LEGAL_MOVE"
+  | "EXACT_ENDGAME";
+
 export interface ExpertIterationInfo {
   depth: number;
   bestMove: number | null;
@@ -113,6 +121,9 @@ export interface ExpertSearchDiagnostics {
   timeSpentMs: number;
   iterationHistory: ExpertIterationInfo[];
   variedFromTopMove?: boolean;
+  searchStatus?: AISearchStatus;
+  interrupted?: boolean;
+  usedFallback?: boolean;
 }
 
 export type TTNodeType = "EXACT" | "LOWERBOUND" | "UPPERBOUND";
@@ -174,7 +185,7 @@ export interface EndgameSolverResult {
 }
 
 export interface MasterSearchConfig {
-  /** Maximum search depth (iterative deepening limit, default: 8) */
+  /** Maximum search depth (iterative deepening limit, default: 10) */
   maxDepth?: number;
   /** Maximum computation budget in milliseconds (default: 500) */
   maxTimeMs?: number;
@@ -214,5 +225,8 @@ export interface MasterSearchDiagnostics {
   variedFromTopMove?: boolean;
   endgameSolved: boolean;
   endgameResult?: EndgameSolverResult;
+  searchStatus?: AISearchStatus;
+  interrupted?: boolean;
+  usedFallback?: boolean;
 }
 

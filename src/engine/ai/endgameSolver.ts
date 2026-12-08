@@ -10,15 +10,24 @@
  * - Operates purely on cloned states without mutating live state.
  */
 
-import { cloneGameState, getPlayerSideSeeds } from "../board";
-import { getSelectablePits } from "../selection";
-import { playTurn } from "../game";
+import { getPlayerSideSeeds } from "../board";
 import { isMatchOver } from "../matchEnd";
 import { calculateOpenPairs } from "../roundSetup";
 import { INITIAL_SEEDS_PER_PIT } from "../constants";
 import type { GameState, Player } from "../types";
-import type { EndgameSolverConfig, EndgameSolverResult } from "./types";
-import { getGameStateKey } from "./expert";
+import type { EndgameSolverConfig, EndgameSolverResult, TTNodeType } from "./types";
+import {
+  getComprehensiveGameStateKey,
+  getLegalStartingPits,
+  getPlayerStateRecord,
+  getTwoPlayerOpponent,
+  MAX_TT_ENTRIES,
+  setBoundedTTEntry,
+  simulateTurnWithBonuses,
+} from "./shared";
+
+const MAX_EXACT_PLY = 18;
+const WIN_THRESHOLD = 900_000;
 
 export const DEFAULT_ENDGAME_CONFIG: Required<EndgameSolverConfig> = {
   maxNodes: 12_000,
@@ -88,9 +97,11 @@ function evaluateTerminalScore(
   originalPlayer: Player,
   ply: number
 ): number {
-  const opponent: Player = originalPlayer === "PLAYER_1" ? "PLAYER_2" : "PLAYER_1";
-  const pKey = originalPlayer === "PLAYER_1" ? "player1" : "player2";
-  const oKey = opponent === "PLAYER_1" ? "player1" : "player2";
+  const opponent: Player = getTwoPlayerOpponent(originalPlayer);
+  const pRecord = getPlayerStateRecord(state, originalPlayer);
+  const oRecord = getPlayerStateRecord(state, opponent);
+  const pStorage = pRecord?.storage ?? 0;
+  const oStorage = oRecord?.storage ?? 0;
 
   // Tier 1: Match termination
   if (state.phase === "MATCH_END" || (state.phase === "ROUND_SETTLEMENT" && isMatchOver(state))) {
@@ -100,8 +111,6 @@ function evaluateTerminalScore(
     if (state.winner === opponent) {
       return -1_000_000 + ply;
     }
-    const pStorage = state.players[pKey].storage;
-    const oStorage = state.players[oKey].storage;
     if (pStorage >= 5 && oStorage < 5) {
       return 1_000_000 - ply;
     }
@@ -113,9 +122,6 @@ function evaluateTerminalScore(
 
   // Tier 2: Round Settlement
   if (state.phase === "ROUND_SETTLEMENT") {
-    const pStorage = state.players[pKey].storage;
-    const oStorage = state.players[oKey].storage;
-
     // Check if next round eliminates a player
     if (pStorage < 5 && oStorage >= 5) {
       return -1_000_000 + ply;
@@ -150,10 +156,26 @@ function evaluateTerminalScore(
     return score - ply; // Prefer faster settlement advantage
   }
 
-  // Non-terminal fallback
-  const pStorage = state.players[pKey].storage;
-  const oStorage = state.players[oKey].storage;
+  // Fallback for legalMoves === 0 deadlock in PLAYING phase
   return (pStorage - oStorage) * 100;
+}
+
+function solverScoreToTT(score: number, ply: number): number {
+  if (score >= WIN_THRESHOLD) return score + ply;
+  if (score <= -WIN_THRESHOLD) return score - ply;
+  return score;
+}
+
+function solverScoreFromTT(score: number, ply: number): number {
+  if (score >= WIN_THRESHOLD) return score - ply;
+  if (score <= -WIN_THRESHOLD) return score + ply;
+  return score;
+}
+
+interface SolverMemoEntry {
+  score: number;
+  type: TTNodeType;
+  bestMove: number | null;
 }
 
 interface SolverContext {
@@ -161,13 +183,19 @@ interface SolverContext {
   maxNodes: number;
   nodesExplored: number;
   aborted: boolean;
-  memo: Map<string, { score: number; bestMove: number | null }>;
+  memo: Map<string, SolverMemoEntry>;
   ancestorKeys: Set<string>;
   originalPlayer: Player;
 }
 
+interface ExactNodeResult {
+  score: number;
+  sawCycle: boolean;
+}
+
 /**
- * Recursive exact minimax search with cycle protection and alpha-beta pruning.
+ * Recursive exact minimax search with cycle protection, true alpha-beta bounds,
+ * live-consistent bonus claims, and strict exactness verification.
  */
 function exactMinimax(
   state: GameState,
@@ -175,71 +203,94 @@ function exactMinimax(
   alpha: number,
   beta: number,
   context: SolverContext
-): number {
+): ExactNodeResult {
   context.nodesExplored++;
 
-  // Periodic resource checks
-  if ((context.nodesExplored & 63) === 0) {
+  // Frequent resource checks
+  if ((context.nodesExplored & 15) === 0) {
     if (context.nodesExplored >= context.maxNodes || Date.now() >= context.deadline) {
       context.aborted = true;
-      return 0;
+      return { score: 0, sawCycle: false };
     }
   }
 
   // Terminal state evaluation
   if (state.phase === "MATCH_END" || state.phase === "ROUND_SETTLEMENT") {
-    return evaluateTerminalScore(state, context.originalPlayer, ply);
+    return {
+      score: evaluateTerminalScore(state, context.originalPlayer, ply),
+      sawCycle: false,
+    };
   }
 
-  // Depth horizon limit for exact endgame solver (prevents infinite non-capturing seed loops)
-  if (ply >= 10) {
-    return evaluateTerminalScore(state, context.originalPlayer, ply);
+  // Hard exactness boundary: if a branch exceeds MAX_EXACT_PLY without settling,
+  // abort cleanly instead of misreporting a heuristic estimate as exact.
+  if (ply >= MAX_EXACT_PLY) {
+    context.aborted = true;
+    return { score: 0, sawCycle: false };
   }
 
-  const stateKey = getGameStateKey(state);
+  const stateKey = getComprehensiveGameStateKey(state);
 
-  // Cycle detection: if this state is already on the current path, treat as neutral draw/cycle
+  // Cycle detection: if this state is already on the current path, return draw (0)
+  // and signal sawCycle so ancestor-dependent scores are not memoized globally.
   if (context.ancestorKeys.has(stateKey)) {
-    return 0;
+    return { score: 0, sawCycle: true };
   }
 
-  // Memoization lookup
+  const originalAlpha = alpha;
+  const originalBeta = beta;
+  let ttBestMove: number | null = null;
+
+  // Bounded Memoization lookup with window validation
   const memoEntry = context.memo.get(stateKey);
   if (memoEntry !== undefined) {
-    return memoEntry.score;
+    ttBestMove = memoEntry.bestMove;
+    const cachedScore = solverScoreFromTT(memoEntry.score, ply);
+    if (memoEntry.type === "EXACT") {
+      return { score: cachedScore, sawCycle: false };
+    }
+    if (memoEntry.type === "LOWERBOUND") {
+      alpha = Math.max(alpha, cachedScore);
+    } else if (memoEntry.type === "UPPERBOUND") {
+      beta = Math.min(beta, cachedScore);
+    }
+    if (alpha >= beta) {
+      return { score: cachedScore, sawCycle: false };
+    }
   }
 
   const currentPlayer = state.currentPlayer;
   const isMaximizing = currentPlayer === context.originalPlayer;
-
-  const legalMoves = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === currentPlayer && pit.status === "OPEN" && pit.seeds > 0;
-  });
+  const legalMoves = getLegalStartingPits(state, currentPlayer);
 
   if (legalMoves.length === 0) {
-    // No legal moves: evaluate as terminal/settlement
-    return evaluateTerminalScore(state, context.originalPlayer, ply);
+    return {
+      score: evaluateTerminalScore(state, context.originalPlayer, ply),
+      sawCycle: false,
+    };
   }
 
-  // Sort candidate moves: moves with higher seeds first for better pruning
-  legalMoves.sort((a, b) => state.pits[b].seeds - state.pits[a].seeds);
+  // Sort candidate moves: memo best move first, then seed count descending
+  legalMoves.sort((a, b) => {
+    if (a === ttBestMove) return -1;
+    if (b === ttBestMove) return 1;
+    return state.pits[b].seeds - state.pits[a].seeds;
+  });
 
   context.ancestorKeys.add(stateKey);
 
   let bestScore = isMaximizing ? -Infinity : Infinity;
   let bestMove: number | null = legalMoves[0];
+  let subtreeSawCycle = false;
 
   for (const pitId of legalMoves) {
-    const nextState = cloneGameState(state);
-    const turnResult = playTurn(nextState, pitId);
-
-    if (!turnResult.success) {
+    const outcome = simulateTurnWithBonuses(state, pitId, context.originalPlayer);
+    if (!outcome) {
       continue;
     }
 
-    const score = exactMinimax(
-      nextState,
+    const childRes = exactMinimax(
+      outcome.state,
       ply + 1,
       alpha,
       beta,
@@ -248,8 +299,14 @@ function exactMinimax(
 
     if (context.aborted) {
       context.ancestorKeys.delete(stateKey);
-      return 0;
+      return { score: 0, sawCycle: false };
     }
+
+    if (childRes.sawCycle) {
+      subtreeSawCycle = true;
+    }
+
+    const score = childRes.score;
 
     if (isMaximizing) {
       if (score > bestScore) {
@@ -274,11 +331,26 @@ function exactMinimax(
 
   context.ancestorKeys.delete(stateKey);
 
-  if (!context.aborted) {
-    context.memo.set(stateKey, { score: bestScore, bestMove });
+  if (!context.aborted && !subtreeSawCycle) {
+    let type: TTNodeType = "EXACT";
+    if (bestScore <= originalAlpha) {
+      type = "UPPERBOUND";
+    } else if (bestScore >= originalBeta) {
+      type = "LOWERBOUND";
+    }
+    setBoundedTTEntry(
+      context.memo,
+      stateKey,
+      {
+        score: solverScoreToTT(bestScore, ply),
+        type,
+        bestMove,
+      },
+      MAX_TT_ENTRIES
+    );
   }
 
-  return bestScore;
+  return { score: bestScore, sawCycle: subtreeSawCycle };
 }
 
 /**
@@ -297,10 +369,7 @@ export function solveEndgame(
     return null;
   }
 
-  const legalMoves = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === player && pit.status === "OPEN" && pit.seeds > 0;
-  });
+  const legalMoves = getLegalStartingPits(state, player);
 
   if (legalMoves.length === 0) {
     return null;
@@ -318,6 +387,11 @@ export function solveEndgame(
 
   const maxNodes = config.maxNodes ?? DEFAULT_ENDGAME_CONFIG.maxNodes;
   const maxTimeMs = config.maxTimeMs ?? DEFAULT_ENDGAME_CONFIG.maxTimeMs;
+
+  if (maxNodes <= 1 || maxTimeMs <= 0) {
+    return null;
+  }
+
   const deadline = startTime + maxTimeMs;
 
   const context: SolverContext = {
@@ -325,10 +399,23 @@ export function solveEndgame(
     maxNodes,
     nodesExplored: 0,
     aborted: false,
-    memo: new Map<string, { score: number; bestMove: number | null }>(),
+    memo: new Map<string, SolverMemoEntry>(),
     ancestorKeys: new Set<string>(),
     originalPlayer: player,
   };
+
+  // Root tactical ordering for faster alpha-beta pruning
+  const rootOrdered = legalMoves
+    .map((pitId) => {
+      const outcome = simulateTurnWithBonuses(state, pitId, player);
+      if (!outcome) return null;
+      let priority = outcome.capturedSeeds * 200;
+      if (outcome.matchEnded && outcome.matchWinner === player) priority += 50_000;
+      if (outcome.roundEnded && outcome.roundWinner === player) priority += 20_000;
+      return { pitId, outcome, priority };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => b.priority - a.priority);
 
   let bestMove: number | null = null;
   let bestScore = -Infinity;
@@ -336,20 +423,20 @@ export function solveEndgame(
   const beta = Infinity;
 
   // Root exploration
-  for (const pitId of legalMoves) {
-    const nextState = cloneGameState(state);
-    const turnResult = playTurn(nextState, pitId);
-    if (!turnResult.success) continue;
+  for (const item of rootOrdered) {
+    if (context.nodesExplored >= context.maxNodes || Date.now() >= context.deadline) {
+      return null;
+    }
 
-    const score = exactMinimax(nextState, 1, alpha, beta, context);
+    const childRes = exactMinimax(item.outcome.state, 1, alpha, beta, context);
 
     if (context.aborted) {
       return null; // Graceful fallback
     }
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestMove = pitId;
+    if (childRes.score > bestScore) {
+      bestScore = childRes.score;
+      bestMove = item.pitId;
     }
     alpha = Math.max(alpha, bestScore);
   }
@@ -359,9 +446,9 @@ export function solveEndgame(
   }
 
   let provenOutcome: "WIN" | "LOSS" | "DRAW" | "SETTLEMENT" = "SETTLEMENT";
-  if (bestScore >= 900_000) {
+  if (bestScore >= WIN_THRESHOLD) {
     provenOutcome = "WIN";
-  } else if (bestScore <= -900_000) {
+  } else if (bestScore <= -WIN_THRESHOLD) {
     provenOutcome = "LOSS";
   } else if (bestScore === 0) {
     provenOutcome = "DRAW";

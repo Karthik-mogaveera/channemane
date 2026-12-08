@@ -12,10 +12,10 @@
  * - Complete turn simulation on cloned states without mutating live state.
  */
 
-import { cloneGameState, getPlayerSideSeeds } from "../board";
+import { getPlayerSideSeeds } from "../board";
 import { getSelectablePits } from "../selection";
-import { playTurn } from "../game";
-import { getClaimableBonusPits, claimBonus } from "../bonus";
+import { getClaimableBonusPits } from "../bonus";
+import { shouldEndRound } from "../roundEnd";
 import { calculateOpenPairs } from "../roundSetup";
 import { isMatchOver } from "../matchEnd";
 import {
@@ -24,17 +24,28 @@ import {
 } from "../constants";
 import type { GameState, Player } from "../types";
 import type {
+  AISearchStatus,
   MasterEvaluationWeights,
   MasterSearchConfig,
   MasterSearchDiagnostics,
   TTEntry,
 } from "./types";
-import { getGameStateKey, getOrderedCandidateMoves } from "./expert";
+import { getOrderedCandidateMoves } from "./expert";
 import {
   isEndgameTractable,
   solveEndgame,
   DEFAULT_ENDGAME_CONFIG,
 } from "./endgameSolver";
+import {
+  analyzeDirectCaptureThreats,
+  getComprehensiveGameStateKey,
+  getLegalStartingPits,
+  getPlayerStateRecord,
+  getTwoPlayerOpponent,
+  MAX_TT_ENTRIES,
+  setBoundedTTEntry,
+  simulateTurnWithBonuses,
+} from "./shared";
 
 export const DEFAULT_MASTER_WEIGHTS: MasterEvaluationWeights = {
   matchWin: 1_000_000,
@@ -53,7 +64,7 @@ export const DEFAULT_MASTER_WEIGHTS: MasterEvaluationWeights = {
 };
 
 export const DEFAULT_MASTER_CONFIG: Required<MasterSearchConfig> = {
-  maxDepth: 8,
+  maxDepth: 10,
   maxTimeMs: 500,
   adaptiveTime: true,
   minDepth: 1,
@@ -83,15 +94,15 @@ export function evaluateMasterPosition(
   weights: MasterEvaluationWeights = DEFAULT_MASTER_WEIGHTS,
   depth: number = 0
 ): number {
-  const opponent: Player = player === "PLAYER_1" ? "PLAYER_2" : "PLAYER_1";
-  const playerKey = player === "PLAYER_1" ? "player1" : "player2";
-  const oppKey = opponent === "PLAYER_1" ? "player1" : "player2";
+  const opponent: Player = getTwoPlayerOpponent(player);
+  const pRecord = getPlayerStateRecord(state, player);
+  const oRecord = getPlayerStateRecord(state, opponent);
   const playerBoardSeeds = getPlayerSideSeeds(state, player);
   const oppBoardSeeds = getPlayerSideSeeds(state, opponent);
   const totalBoardSeeds = playerBoardSeeds + oppBoardSeeds;
 
-  const pStorage = state.players[playerKey].storage;
-  const oStorage = state.players[oppKey].storage;
+  const pStorage = pRecord?.storage ?? 0;
+  const oStorage = oRecord?.storage ?? 0;
 
   // Tier 1: Match Outcome (Highest Priority)
   if (state.phase === "MATCH_END" || (state.phase === "ROUND_SETTLEMENT" && isMatchOver(state))) {
@@ -110,30 +121,40 @@ export function evaluateMasterPosition(
     return 0;
   }
 
-  // During PLAYING phase: Check for mathematically guaranteed terminal match win/loss
+  // During PLAYING phase: Check for immediate round-settlement or mathematically guaranteed match win/loss
+  if (shouldEndRound(state)) {
+    const finalP = pStorage + playerBoardSeeds;
+    const finalO = oStorage + oppBoardSeeds;
+    if (finalP < 5 && finalO >= 5) {
+      return -weights.matchWin + depth;
+    }
+    if (finalO < 5 && finalP >= 5) {
+      return weights.matchWin - depth;
+    }
+    if (finalP < 5 && finalO < 5) {
+      return 0;
+    }
+  }
   if (oStorage + totalBoardSeeds < 5 && pStorage >= 5) {
-    // Opponent can never reach 5 seeds: guaranteed match win!
     return weights.matchWin - depth;
   }
   if (pStorage + totalBoardSeeds < 5 && oStorage >= 5) {
-    // Player can never reach 5 seeds: guaranteed match loss!
     return -weights.matchWin + depth;
   }
 
   // Tier 2: Round Outcome (Settlement & Next Round Preparation)
-  let roundScore = 0;
   if (state.phase === "ROUND_SETTLEMENT") {
-    const pStorage = state.players[playerKey].storage;
-    const oStorage = state.players[oppKey].storage;
-
-    // Critical match-ending boundary awareness
-    if (pStorage < 5) {
+    if (pStorage < 5 && oStorage >= 5) {
       return -weights.matchWin + depth;
     }
-    if (oStorage < 5) {
+    if (oStorage < 5 && pStorage >= 5) {
       return weights.matchWin - depth;
     }
+    if (pStorage < 5 && oStorage < 5) {
+      return 0;
+    }
 
+    let roundScore = 0;
     if (pStorage > oStorage) {
       roundScore += weights.roundWin;
     } else if (oStorage > pStorage) {
@@ -152,19 +173,33 @@ export function evaluateMasterPosition(
     roundScore += (pPairs - oPairs) * weights.openPairsWeight;
     roundScore += (pStorage - oStorage) * weights.storageWeight;
     roundScore += (pReserve - oReserve) * 25;
-    return roundScore;
+    return roundScore - depth;
   }
 
-  // Tier 3: Storage Advantage & Seed Distribution
+  // Tier 3: Storage Advantage, Next-Round Pit Pairs Capacity, & Disqualification Margin
   const storageScore = (pStorage - oStorage) * weights.storageWeight;
   let boardSeedScore = (playerBoardSeeds - oppBoardSeeds) * weights.boardSeedWeight;
 
-  // Endgame bonus: when total board seeds are low, seed differential is especially critical
   if (totalBoardSeeds <= 14) {
     boardSeedScore += (playerBoardSeeds - oppBoardSeeds) * weights.endgameSeedAdvantage;
   }
 
-  // Tier 4: Tactical Opportunities & Opponent Denial
+  // Survival margin & pit-pair progression awareness while in round
+  let survivalAndPairScore = 0;
+  const pCapPairs = Math.min(Math.floor(pStorage / INITIAL_SEEDS_PER_PIT), 7);
+  const oCapPairs = Math.min(Math.floor(oStorage / INITIAL_SEEDS_PER_PIT), 7);
+  survivalAndPairScore += (pCapPairs - oCapPairs) * 40;
+
+  if (totalBoardSeeds <= 20) {
+    if (pStorage < 5) {
+      survivalAndPairScore -= (5 - pStorage) * 240;
+    }
+    if (oStorage < 5) {
+      survivalAndPairScore += (5 - oStorage) * 240;
+    }
+  }
+
+  // Tier 4: Tactical Opportunities, Exact Capture Geometry & Bonus Control
   const playerBonuses = getClaimableBonusPits(state, player).length;
   const oppBonuses = getClaimableBonusPits(state, opponent).length;
   const bonusScore =
@@ -174,120 +209,228 @@ export function evaluateMasterPosition(
   let threeSeedBonusSetups = 0;
   let oppThreeSeedThreats = 0;
   let protectedSeeds = 0;
-  let vulnerableSeeds = 0;
+  let ownActivePits = 0;
+  let oppActivePits = 0;
 
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < state.pits.length; i++) {
     const pit = state.pits[i];
     if (pit.status !== "OPEN" || pit.seeds <= 0) continue;
 
     if (pit.owner === player) {
+      ownActivePits++;
       if (pit.seeds === BONUS_THRESHOLD - 1) {
         threeSeedBonusSetups++;
       }
-      if (pit.seeds >= 4) {
+      if (pit.seeds >= 4 && !pit.bonusAvailable) {
         protectedSeeds += 1;
       }
-    } else {
+    } else if (pit.owner === opponent) {
+      oppActivePits++;
       if (pit.seeds === BONUS_THRESHOLD - 1) {
         oppThreeSeedThreats++;
-      }
-      if (pit.seeds <= 2) {
-        vulnerableSeeds += 1;
       }
     }
   }
 
+  // Exact zero-clone capture geometry: measure active immediate capture threats and our exposed stacks
+  const directThreats = analyzeDirectCaptureThreats(state);
+  let bestActiveThreat = 0;
+  let totalOppThreat = 0;
+  let totalOwnThreat = 0;
+
+  for (const threat of directThreats) {
+    if (threat.attackerOwner === player) {
+      totalOwnThreat += threat.targetSeeds;
+      if (state.currentPlayer === player && threat.targetSeeds > bestActiveThreat) {
+        bestActiveThreat = threat.targetSeeds;
+      }
+    } else if (threat.attackerOwner === opponent) {
+      totalOppThreat += threat.targetSeeds;
+      if (state.currentPlayer === opponent && threat.targetSeeds > bestActiveThreat) {
+        bestActiveThreat = threat.targetSeeds;
+      }
+    }
+  }
+
+  // Bounding static capture-threat weights strictly below actual execution gain avoids
+  // preferring an unrealized capture setup over actually executing the capture.
+  const threatScore =
+    (state.currentPlayer === player
+      ? Math.min(bestActiveThreat * 65, 650)
+      : -Math.min(bestActiveThreat * 75, 750)) +
+    Math.min(totalOwnThreat, 20) * 12 -
+    Math.min(totalOppThreat, 20) * 18;
+
   const tacticalScore =
     threeSeedBonusSetups * weights.threeSeedBonusSetupWeight -
-    oppThreeSeedThreats * weights.opponentThreeSeedThreatPenalty;
+    oppThreeSeedThreats * weights.opponentThreeSeedThreatPenalty +
+    threatScore;
 
-  // Tier 5: Positional Quality (Mobility & Defense)
-  const legalMoves = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === state.currentPlayer && pit.status === "OPEN" && pit.seeds > 0;
-  });
-
+  // Tier 5: Positional Quality (Mobility, Starvation Tempo, & Defense)
+  const activeSideMoves = state.currentPlayer === player ? ownActivePits : oppActivePits;
   const mobilityScore =
     (state.currentPlayer === player ? 1 : -1) *
-    legalMoves.length *
+    activeSideMoves *
     weights.mobilityWeight;
 
-  const defenseScore =
-    (protectedSeeds - vulnerableSeeds) * weights.defenseWeight;
+  // Tempo bonus when compressing opponent down to 0 or 1 active pits (starvation / auto-pass)
+  let tempoScore = 0;
+  if (oppActivePits <= 1) {
+    tempoScore += oppActivePits === 0 ? weights.mobilityWeight * 3 : Math.round(weights.mobilityWeight * 1.5);
+  }
+  if (ownActivePits <= 1) {
+    tempoScore -= ownActivePits === 0 ? weights.mobilityWeight * 3 : Math.round(weights.mobilityWeight * 1.5);
+  }
+
+  const defenseScore = protectedSeeds * weights.defenseWeight;
 
   return (
     storageScore +
+    survivalAndPairScore +
     boardSeedScore +
     bonusScore +
     tacticalScore +
     mobilityScore +
+    tempoScore +
     defenseScore
   );
 }
 
-/**
- * Fast move ordering for interior minimax nodes in Master search.
- */
-function getMasterCandidateMoves(
-  state: GameState,
-  player: Player,
-  ttBestMove: number | null
-): number[] {
-  const legalPits = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === player && pit.status === "OPEN" && pit.seeds > 0;
-  });
-
-  if (legalPits.length <= 1) {
-    return legalPits;
-  }
-
-  // TT best move first if present
-  if (ttBestMove !== null && legalPits.includes(ttBestMove)) {
-    const others = legalPits.filter((id) => id !== ttBestMove);
-    others.sort((a, b) => state.pits[b].seeds - state.pits[a].seeds);
-    return [ttBestMove, ...others];
-  }
-
-  // Sort by seed count descending
-  return legalPits.sort((a, b) => state.pits[b].seeds - state.pits[a].seeds);
-}
+const MAX_KILLER_PLIES = 40;
 
 interface MasterSearchContext {
   deadline: number;
+  allowInterrupt: boolean;
   interrupted: boolean;
   nodesEvaluated: number;
   ttHits: number;
   tt: Map<string, TTEntry>;
+  killers: number[][];
+  history: Record<string, number[]>;
   weights: MasterEvaluationWeights;
   allowTacticalExtensions: boolean;
   maxExtensions: number;
   useTT: boolean;
 }
 
+function masterScoreToTT(score: number, ply: number, matchWinScore: number): number {
+  const mateThreshold = matchWinScore - 10_000;
+  if (score >= mateThreshold) return score + ply;
+  if (score <= -mateThreshold) return score - ply;
+  return score;
+}
+
+function masterScoreFromTT(score: number, ply: number, matchWinScore: number): number {
+  const mateThreshold = matchWinScore - 10_000;
+  if (score >= mateThreshold) return score - ply;
+  if (score <= -mateThreshold) return score + ply;
+  return score;
+}
+
+function recordKillerMove(context: MasterSearchContext, ply: number, pitId: number): void {
+  if (ply < 0 || ply >= MAX_KILLER_PLIES) return;
+  const slot = context.killers[ply];
+  if (!slot) {
+    context.killers[ply] = [pitId];
+    return;
+  }
+  if (slot[0] !== pitId) {
+    slot[1] = slot[0];
+    slot[0] = pitId;
+  }
+}
+
+function recordHistoryMove(
+  context: MasterSearchContext,
+  player: Player,
+  pitId: number,
+  depth: number
+): void {
+  if (!context.history[player]) {
+    context.history[player] = new Array(24).fill(0);
+  }
+  context.history[player][pitId] = Math.min(
+    250_000,
+    (context.history[player][pitId] ?? 0) + depth * depth * 16
+  );
+}
+
 /**
- * Master Minimax search with Alpha-Beta pruning, TT caching, and selective tactical extension.
+ * Interior move ordering for Master minimax nodes:
+ * TT move -> Direct immediate captures -> Killer moves -> History heuristic + seed count.
+ */
+function getMasterCandidateMoves(
+  state: GameState,
+  player: Player,
+  ply: number,
+  ttBestMove: number | null,
+  context: MasterSearchContext
+): number[] {
+  const legalPits = getLegalStartingPits(state, player);
+
+  if (legalPits.length <= 1) {
+    return legalPits;
+  }
+
+  const directThreats = analyzeDirectCaptureThreats(state);
+  const directCaptureMap = new Map<number, number>();
+  for (const t of directThreats) {
+    if (t.attackerOwner === player) {
+      const prev = directCaptureMap.get(t.attackerPitId) ?? 0;
+      if (t.targetSeeds > prev) {
+        directCaptureMap.set(t.attackerPitId, t.targetSeeds);
+      }
+    }
+  }
+
+  const killersAtPly = context.killers[ply] ?? [];
+  const historyTable = context.history[player];
+
+  return legalPits.sort((a, b) => {
+    const scoreA =
+      (a === ttBestMove ? 10_000_000 : 0) +
+      ((directCaptureMap.get(a) ?? 0) > 0 ? 2_000_000 + (directCaptureMap.get(a) ?? 0) * 1_000 : 0) +
+      (killersAtPly[0] === a ? 1_000_000 : killersAtPly[1] === a ? 800_000 : 0) +
+      (historyTable?.[a] ?? 0) +
+      state.pits[a].seeds;
+
+    const scoreB =
+      (b === ttBestMove ? 10_000_000 : 0) +
+      ((directCaptureMap.get(b) ?? 0) > 0 ? 2_000_000 + (directCaptureMap.get(b) ?? 0) * 1_000 : 0) +
+      (killersAtPly[0] === b ? 1_000_000 : killersAtPly[1] === b ? 800_000 : 0) +
+      (historyTable?.[b] ?? 0) +
+      state.pits[b].seeds;
+
+    return scoreB - scoreA;
+  });
+}
+
+/**
+ * Master Principal Variation Search (PVS) with Alpha-Beta pruning,
+ * corrected TT bounds, killer/history ordering, and tactical capture/bonus extensions.
  */
 function masterMinimax(
   state: GameState,
   depth: number,
+  ply: number,
   alpha: number,
   beta: number,
   originalPlayer: Player,
   context: MasterSearchContext,
-  extensionsLeft: number
+  extensionsLeft: number,
+  wasTactical: boolean
 ): number {
   context.nodesEvaluated++;
 
-  // Periodic time check
-  if ((context.nodesEvaluated & 63) === 0) {
+  // Frequent time check
+  if (context.allowInterrupt && (context.nodesEvaluated & 15) === 0) {
     if (Date.now() >= context.deadline) {
       context.interrupted = true;
       return 0;
     }
   }
 
-  const stateKey = context.useTT ? getGameStateKey(state) : null;
+  const stateKey = context.useTT ? getComprehensiveGameStateKey(state) : null;
   let ttBestMove: number | null = null;
 
   if (stateKey && context.useTT) {
@@ -296,16 +439,17 @@ function masterMinimax(
       ttBestMove = entry.bestMove;
       if (entry.depth >= depth) {
         context.ttHits++;
+        const cachedScore = masterScoreFromTT(entry.score, ply, context.weights.matchWin);
         if (entry.type === "EXACT") {
-          return entry.score;
+          return cachedScore;
         }
         if (entry.type === "LOWERBOUND") {
-          alpha = Math.max(alpha, entry.score);
+          alpha = Math.max(alpha, cachedScore);
         } else if (entry.type === "UPPERBOUND") {
-          beta = Math.min(beta, entry.score);
+          beta = Math.min(beta, cachedScore);
         }
         if (alpha >= beta) {
-          return entry.score;
+          return cachedScore;
         }
       }
     }
@@ -313,21 +457,27 @@ function masterMinimax(
 
   // Terminal state check
   if (state.phase === "MATCH_END" || (state.phase === "ROUND_SETTLEMENT" && isMatchOver(state))) {
-    return evaluateMasterPosition(state, originalPlayer, context.weights, depth);
+    return evaluateMasterPosition(state, originalPlayer, context.weights, ply);
   }
   if (state.phase === "ROUND_SETTLEMENT") {
-    return evaluateMasterPosition(state, originalPlayer, context.weights, depth);
+    return evaluateMasterPosition(state, originalPlayer, context.weights, ply);
   }
 
-  // Depth horizon check with selective tactical extensions
+  // Depth horizon check with selective tactical quiescence/extensions
   if (depth <= 0) {
     if (context.allowTacticalExtensions && extensionsLeft > 0) {
       const activePits = getSelectablePits(state);
       const totalBoardSeeds =
         getPlayerSideSeeds(state, "PLAYER_1") + getPlayerSideSeeds(state, "PLAYER_2");
+      const hasImmediateLargeThreat =
+        !wasTactical &&
+        analyzeDirectCaptureThreats(state).some(
+          (t) => t.attackerOwner === state.currentPlayer && t.targetSeeds >= 5
+        );
 
-      // Extend if position is tactically unstable: low seeds, low mobility, or pending bonus
       const isTacticallyUnstable =
+        wasTactical ||
+        hasImmediateLargeThreat ||
         activePits.length <= 3 ||
         totalBoardSeeds <= 16 ||
         getClaimableBonusPits(state, "PLAYER_1").length > 0 ||
@@ -337,51 +487,112 @@ function masterMinimax(
         return masterMinimax(
           state,
           1,
+          ply,
           alpha,
           beta,
           originalPlayer,
           context,
-          extensionsLeft - 1
+          extensionsLeft - 1,
+          false
         );
       }
     }
-    return evaluateMasterPosition(state, originalPlayer, context.weights, depth);
+    return evaluateMasterPosition(state, originalPlayer, context.weights, ply);
   }
 
   const currentPlayer = state.currentPlayer;
   const isMaximizing = currentPlayer === originalPlayer;
-  const candidateMoves = getMasterCandidateMoves(state, currentPlayer, ttBestMove);
+  const candidateMoves = getMasterCandidateMoves(
+    state,
+    currentPlayer,
+    ply,
+    ttBestMove,
+    context
+  );
 
   if (candidateMoves.length === 0) {
-    return evaluateMasterPosition(state, originalPlayer, context.weights, depth);
+    return evaluateMasterPosition(state, originalPlayer, context.weights, ply);
   }
 
   const originalAlpha = alpha;
+  const originalBeta = beta;
   let bestScore = isMaximizing ? -Infinity : Infinity;
   let bestMove: number | null = candidateMoves[0];
 
-  for (const pitId of candidateMoves) {
-    const nextState = cloneGameState(state);
-    const turnResult = playTurn(nextState, pitId);
-
-    if (!turnResult.success) {
+  for (let moveIdx = 0; moveIdx < candidateMoves.length; moveIdx++) {
+    const pitId = candidateMoves[moveIdx];
+    const outcome = simulateTurnWithBonuses(state, pitId, originalPlayer);
+    if (!outcome) {
       continue;
     }
 
-    const claimable = getClaimableBonusPits(nextState, currentPlayer);
-    for (const bPit of claimable) {
-      claimBonus(nextState, bPit);
-    }
+    const childTactical = outcome.capturedSeeds >= 3 || outcome.bonusesClaimed > 0;
+    let score: number;
 
-    const score = masterMinimax(
-      nextState,
-      depth - 1,
-      alpha,
-      beta,
-      originalPlayer,
-      context,
-      extensionsLeft
-    );
+    // Principal Variation Search (PVS) for deeper non-PV siblings
+    if (moveIdx === 0 || depth <= 1) {
+      score = masterMinimax(
+        outcome.state,
+        depth - 1,
+        ply + 1,
+        alpha,
+        beta,
+        originalPlayer,
+        context,
+        extensionsLeft,
+        childTactical
+      );
+    } else if (isMaximizing) {
+      score = masterMinimax(
+        outcome.state,
+        depth - 1,
+        ply + 1,
+        alpha,
+        alpha + 1,
+        originalPlayer,
+        context,
+        extensionsLeft,
+        childTactical
+      );
+      if (!context.interrupted && score > alpha && score < beta) {
+        score = masterMinimax(
+          outcome.state,
+          depth - 1,
+          ply + 1,
+          alpha,
+          beta,
+          originalPlayer,
+          context,
+          extensionsLeft,
+          childTactical
+        );
+      }
+    } else {
+      score = masterMinimax(
+        outcome.state,
+        depth - 1,
+        ply + 1,
+        beta - 1,
+        beta,
+        originalPlayer,
+        context,
+        extensionsLeft,
+        childTactical
+      );
+      if (!context.interrupted && score < beta && score > alpha) {
+        score = masterMinimax(
+          outcome.state,
+          depth - 1,
+          ply + 1,
+          alpha,
+          beta,
+          originalPlayer,
+          context,
+          extensionsLeft,
+          childTactical
+        );
+      }
+    }
 
     if (context.interrupted) {
       return 0;
@@ -394,6 +605,8 @@ function masterMinimax(
       }
       alpha = Math.max(alpha, bestScore);
       if (alpha >= beta) {
+        recordKillerMove(context, ply, pitId);
+        recordHistoryMove(context, currentPlayer, pitId, depth);
         break; // Beta cutoff
       }
     } else {
@@ -403,49 +616,56 @@ function masterMinimax(
       }
       beta = Math.min(beta, bestScore);
       if (beta <= alpha) {
+        recordKillerMove(context, ply, pitId);
+        recordHistoryMove(context, currentPlayer, pitId, depth);
         break; // Alpha cutoff
       }
     }
   }
 
-  // Store in Transposition Table
+  // Store in bounded Transposition Table with accurate original alpha/beta bounds
   if (stateKey && context.useTT && !context.interrupted) {
     let type: "EXACT" | "LOWERBOUND" | "UPPERBOUND" = "EXACT";
     if (bestScore <= originalAlpha) {
       type = "UPPERBOUND";
-    } else if (bestScore >= beta) {
+    } else if (bestScore >= originalBeta) {
       type = "LOWERBOUND";
     }
-    context.tt.set(stateKey, {
-      depth,
-      score: bestScore,
-      type,
-      bestMove,
-    });
+    setBoundedTTEntry(
+      context.tt,
+      stateKey,
+      {
+        depth,
+        score: masterScoreToTT(bestScore, ply, context.weights.matchWin),
+        type,
+        bestMove,
+      },
+      MAX_TT_ENTRIES
+    );
   }
 
   return bestScore;
 }
 
 /**
- * Calculates adaptive time budget for Master AI.
+ * Calculates adaptive time budget for Master AI proportionally to base budget and tactical complexity.
  */
 function calculateMasterAdaptiveBudget(
   legalMovesCount: number,
   totalBoardSeeds: number,
   baseMaxTimeMs: number
 ): number {
-  if (legalMovesCount <= 1) {
-    return 0; // Instant
+  if (legalMovesCount <= 1 || baseMaxTimeMs <= 0) {
+    return 0;
   }
   if (legalMovesCount === 2) {
-    return Math.min(baseMaxTimeMs, 200);
+    return Math.min(baseMaxTimeMs, Math.max(120, Math.round(baseMaxTimeMs * 0.45)));
   }
   // Endgame or sharp tactical positions: allocate full budget
-  if (totalBoardSeeds <= 16) {
+  if (totalBoardSeeds <= 20) {
     return baseMaxTimeMs;
   }
-  return Math.min(baseMaxTimeMs, 450);
+  return Math.max(1, Math.round(baseMaxTimeMs * 0.9));
 }
 
 /**
@@ -480,14 +700,14 @@ export function selectMasterMove(
         timeSpentMs: 0,
         iterationHistory: [],
         endgameSolved: false,
+        searchStatus: "TERMINAL",
+        interrupted: false,
+        usedFallback: false,
       },
     };
   }
 
-  const legalPits = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === player && pit.status === "OPEN" && pit.seeds > 0;
-  });
+  const legalPits = getLegalStartingPits(state, player);
 
   if (legalPits.length === 0) {
     return {
@@ -502,6 +722,9 @@ export function selectMasterMove(
         timeSpentMs: Date.now() - startTime,
         iterationHistory: [],
         endgameSolved: false,
+        searchStatus: "NO_LEGAL_MOVES",
+        interrupted: false,
+        usedFallback: false,
       },
     };
   }
@@ -527,45 +750,13 @@ export function selectMasterMove(
           },
         ],
         endgameSolved: false,
+        searchStatus: "SINGLE_LEGAL_MOVE",
+        interrupted: false,
+        usedFallback: false,
       },
     };
   }
 
-  // --- Step 1: Hybrid Exact Endgame Solving ---
-  const enableEndgameSolver = config.enableEndgameSolver ?? DEFAULT_MASTER_CONFIG.enableEndgameSolver;
-  const endgameConfig = config.endgameConfig ?? DEFAULT_MASTER_CONFIG.endgameConfig;
-
-  if (enableEndgameSolver && isEndgameTractable(state, endgameConfig)) {
-    const endgameResult = solveEndgame(state, player, endgameConfig);
-    if (endgameResult && endgameResult.bestMove !== null && endgameResult.isExact) {
-      return {
-        pitId: endgameResult.bestMove,
-        diagnostics: {
-          bestMove: endgameResult.bestMove,
-          bestScore: endgameResult.score,
-          completedDepth: 99, // Flag exact solve depth
-          nodesEvaluated: endgameResult.nodesExplored,
-          ttHits: 0,
-          ttEntries: 0,
-          timeSpentMs: Date.now() - startTime,
-          iterationHistory: [
-            {
-              depth: 99,
-              bestMove: endgameResult.bestMove,
-              score: endgameResult.score,
-              nodes: endgameResult.nodesExplored,
-              timeMs: Date.now() - startTime,
-            },
-          ],
-          endgameSolved: true,
-          endgameResult,
-        },
-      };
-    }
-    // If endgame solver aborted due to budget or complexity, fall through cleanly to bounded search!
-  }
-
-  // --- Step 2: Iterative Deepening Bounded Search ---
   const mergedWeights: MasterEvaluationWeights = {
     ...DEFAULT_MASTER_WEIGHTS,
     ...(config.weights ?? {}),
@@ -588,64 +779,157 @@ export function selectMasterMove(
   const budgetMs = adaptive
     ? calculateMasterAdaptiveBudget(legalPits.length, totalBoardSeeds, baseMaxTimeMs)
     : baseMaxTimeMs;
-
   const deadline = startTime + budgetMs;
 
+  // --- Step 1: Hybrid Exact Endgame Solving ---
+  const enableEndgameSolver = config.enableEndgameSolver ?? DEFAULT_MASTER_CONFIG.enableEndgameSolver;
+  const rawEndgameConfig = config.endgameConfig ?? DEFAULT_MASTER_CONFIG.endgameConfig;
+
+  if (enableEndgameSolver && isEndgameTractable(state, rawEndgameConfig) && budgetMs > 0) {
+    const cappedSolverTimeMs = Math.min(
+      rawEndgameConfig.maxTimeMs ?? DEFAULT_ENDGAME_CONFIG.maxTimeMs,
+      Math.max(1, deadline - Date.now())
+    );
+    const endgameResult = solveEndgame(state, player, {
+      ...rawEndgameConfig,
+      maxTimeMs: cappedSolverTimeMs,
+    });
+    if (endgameResult && endgameResult.bestMove !== null && endgameResult.isExact) {
+      return {
+        pitId: endgameResult.bestMove,
+        diagnostics: {
+          bestMove: endgameResult.bestMove,
+          bestScore: endgameResult.score,
+          completedDepth: 99,
+          nodesEvaluated: endgameResult.nodesExplored,
+          ttHits: 0,
+          ttEntries: 0,
+          timeSpentMs: Date.now() - startTime,
+          iterationHistory: [
+            {
+              depth: 99,
+              bestMove: endgameResult.bestMove,
+              score: endgameResult.score,
+              nodes: endgameResult.nodesExplored,
+              timeMs: Date.now() - startTime,
+            },
+          ],
+          endgameSolved: true,
+          endgameResult,
+          searchStatus: "EXACT_ENDGAME",
+          interrupted: false,
+          usedFallback: false,
+        },
+      };
+    }
+    // Fall through cleanly to iterative bounded search when aborted or out of exact limits.
+  }
+
+  // --- Step 2: Iterative Deepening PVS Search ---
   const context: MasterSearchContext = {
     deadline,
+    allowInterrupt: false,
     interrupted: false,
     nodesEvaluated: 0,
     ttHits: 0,
     tt: new Map<string, TTEntry>(),
+    killers: [],
+    history: {
+      PLAYER_1: new Array(24).fill(0),
+      PLAYER_2: new Array(24).fill(0),
+    },
     weights: mergedWeights,
     allowTacticalExtensions,
     maxExtensions,
     useTT,
   };
 
-  let bestCompletedMove: number = legalPits[0];
   let bestCompletedScore = -Infinity;
   let completedDepth = 0;
+  let interrupted = false;
   const iterationHistory: MasterSearchDiagnostics["iterationHistory"] = [];
   let rootCandidates: Array<{ pitId: number; score: number }> = [];
 
+  const initialOrderedMoves = getOrderedCandidateMoves(state, player, null);
+  let bestCompletedMove: number = initialOrderedMoves[0] ?? legalPits[0];
+
   // Iterative Deepening Loop
   for (let currentDepth = 1; currentDepth <= maxDepth; currentDepth++) {
+    if (currentDepth > 1 && Date.now() >= deadline) {
+      interrupted = true;
+      break;
+    }
+
     const iterStartTime = Date.now();
+    context.allowInterrupt = currentDepth > 1;
+    context.interrupted = false;
+
     let iterBestMove: number | null = null;
     let iterBestScore = -Infinity;
     let alpha = -Infinity;
     const beta = Infinity;
     const currentIterCandidates: Array<{ pitId: number; score: number }> = [];
 
-    // Order candidate moves using TT best move from previous iteration
-    const orderedMoves = getOrderedCandidateMoves(
-      state,
-      player,
-      bestCompletedMove
-    );
+    const orderedMoves =
+      currentDepth === 1 || rootCandidates.length === 0
+        ? initialOrderedMoves
+        : [...rootCandidates]
+            .sort((a, b) => b.score - a.score)
+            .map((c) => c.pitId);
 
-    for (const pitId of orderedMoves) {
-      const nextState = cloneGameState(state);
-      const turnRes = playTurn(nextState, pitId);
-      if (!turnRes.success) continue;
-
-      const claimable = getClaimableBonusPits(nextState, player);
-      for (const bPit of claimable) {
-        claimBonus(nextState, bPit);
+    for (let rootIdx = 0; rootIdx < orderedMoves.length; rootIdx++) {
+      if (context.allowInterrupt && Date.now() >= deadline) {
+        context.interrupted = true;
+        break;
       }
 
-      const score = masterMinimax(
-        nextState,
-        currentDepth - 1,
-        alpha,
-        beta,
-        player,
-        context,
-        maxExtensions
-      );
+      const pitId = orderedMoves[rootIdx];
+      const outcome = simulateTurnWithBonuses(state, pitId, player);
+      if (!outcome) continue;
 
-      if (context.interrupted && currentDepth > minDepth) {
+      const rootTactical = outcome.capturedSeeds >= 3 || outcome.bonusesClaimed > 0;
+      let score: number;
+
+      if (rootIdx === 0 || currentDepth <= 2) {
+        score = masterMinimax(
+          outcome.state,
+          currentDepth - 1,
+          1,
+          alpha,
+          beta,
+          player,
+          context,
+          maxExtensions,
+          rootTactical
+        );
+      } else {
+        score = masterMinimax(
+          outcome.state,
+          currentDepth - 1,
+          1,
+          alpha,
+          alpha + 1,
+          player,
+          context,
+          maxExtensions,
+          rootTactical
+        );
+        if (!context.interrupted && score > alpha) {
+          score = masterMinimax(
+            outcome.state,
+            currentDepth - 1,
+            1,
+            alpha,
+            beta,
+            player,
+            context,
+            maxExtensions,
+            rootTactical
+          );
+        }
+      }
+
+      if (context.interrupted) {
         break;
       }
 
@@ -658,42 +942,48 @@ export function selectMasterMove(
       alpha = Math.max(alpha, iterBestScore);
     }
 
-    if (!context.interrupted || currentDepth <= minDepth) {
-      if (iterBestMove !== null) {
-        bestCompletedMove = iterBestMove;
-        bestCompletedScore = iterBestScore;
-        completedDepth = currentDepth;
-        rootCandidates = currentIterCandidates;
+    if (context.interrupted) {
+      interrupted = true;
+      break;
+    }
 
-        if (useTT) {
-          const rootKey = getGameStateKey(state);
-          context.tt.set(rootKey, {
+    if (iterBestMove !== null) {
+      bestCompletedMove = iterBestMove;
+      bestCompletedScore = iterBestScore;
+      completedDepth = currentDepth;
+      rootCandidates = currentIterCandidates;
+
+      if (useTT) {
+        const rootKey = getComprehensiveGameStateKey(state);
+        setBoundedTTEntry(
+          context.tt,
+          rootKey,
+          {
             depth: currentDepth,
-            score: iterBestScore,
+            score: masterScoreToTT(iterBestScore, 0, mergedWeights.matchWin),
             type: "EXACT",
             bestMove: iterBestMove,
-          });
-        }
-
-        iterationHistory.push({
-          depth: currentDepth,
-          bestMove: iterBestMove,
-          score: iterBestScore,
-          nodes: context.nodesEvaluated,
-          timeMs: Date.now() - iterStartTime,
-        });
+          },
+          MAX_TT_ENTRIES
+        );
       }
-    } else {
-      // Discard interrupted iteration
-      break;
+
+      iterationHistory.push({
+        depth: currentDepth,
+        bestMove: iterBestMove,
+        score: iterBestScore,
+        nodes: context.nodesEvaluated,
+        timeMs: Date.now() - iterStartTime,
+      });
     }
 
     // Stop early on proven forced match win / loss
-    if (Math.abs(bestCompletedScore) >= mergedWeights.matchWin - 100) {
+    if (Math.abs(bestCompletedScore) >= mergedWeights.matchWin - 10_000) {
       break;
     }
 
-    if (Date.now() >= deadline) {
+    if (currentDepth < maxDepth && currentDepth >= minDepth && Date.now() >= deadline) {
+      interrupted = true;
       break;
     }
   }
@@ -722,12 +1012,14 @@ export function selectMasterMove(
   }
 
   const timeSpentMs = Date.now() - startTime;
+  const usedFallback = completedDepth === 0;
+  const searchStatus: AISearchStatus = interrupted ? "INTERRUPTED" : "COMPLETED";
 
   return {
     pitId: finalMove,
     diagnostics: {
       bestMove: finalMove,
-      bestScore: bestCompletedScore,
+      bestScore: completedDepth > 0 ? bestCompletedScore : 0,
       completedDepth,
       nodesEvaluated: context.nodesEvaluated,
       ttHits: context.ttHits,
@@ -736,6 +1028,9 @@ export function selectMasterMove(
       iterationHistory,
       variedFromTopMove,
       endgameSolved: false,
+      searchStatus,
+      interrupted,
+      usedFallback,
     },
   };
 }

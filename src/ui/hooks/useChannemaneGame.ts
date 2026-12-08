@@ -34,7 +34,7 @@ import type { SupportedPlayerCount } from "../../three/config/boardVisualConfigs
 export type AnimationSpeed = "SLOW" | "FAST";
 
 export const ANIMATION_SPEED_CONFIG = {
-  SLOW: { stepDelayMs: 450, label: "🎬 Slow Mode" },
+  SLOW: { stepDelayMs: 380, label: "🎬 Slow Mode" },
   FAST: { stepDelayMs: 140, label: "⚡ Fast Mode" },
 } as const;
 
@@ -228,6 +228,12 @@ export function useChannemaneGame(
   const aiTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiBonusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recentBonusClaimsRef = useRef<Map<number, number>>(new Map());
+  const activeModeRef = useRef<GameMode>(gameMode);
+  activeModeRef.current = gameMode;
+  const activeDifficultyRef = useRef<AIDifficulty | null>(aiDifficulty);
+  activeDifficultyRef.current = aiDifficulty;
+  const activeAiPlayerRef = useRef<Player>(aiPlayer);
+  activeAiPlayerRef.current = aiPlayer;
 
   const [visualEvents, setVisualEvents] = useState<VisualSeedAnimationEvent[]>([]);
   const visualSequenceRef = useRef<number>(0);
@@ -1314,16 +1320,32 @@ export function useChannemaneGame(
   ]);
 
   /**
-   * AI Turn Orchestration & Auto-Bonus Effect (Beginner & Expert)
+   * AI Turn Orchestration & Auto-Bonus Effect (Beginner, Expert & Master)
    * Seamlessly coordinates AI turns:
-   * 1. Confirms gameMode === "ai", aiDifficulty is "beginner" | "expert", and phase === "PLAYING".
+   * 1. Confirms gameMode === "ai", aiDifficulty is "beginner" | "expert" | "master", and phase === "PLAYING".
    * 2. Automatically claims AI-owned bonuses (never human bonuses), during both AI & human turns.
    * 3. Waits until any active turn-notification finishes before initiating moves.
-   * 4. Selects legal starting pits after a brief thinking pause (using Beginner heuristic or Expert search).
-   * 5. Automatically confirms continuation and capture when paused.
-   * 6. Cleanly cancels pending timers and in-flight searches on unmount, mode switch, or match completion.
+   * 4. Strictly routes each difficulty to its own engine ("beginner" -> selectBeginnerMove,
+   *    "expert" -> expertAIClient.requestDecision, "master" -> expertAIClient.requestMasterDecision).
+   * 5. Guards async callbacks against mode switches, difficulty changes, restarts, and stale searches.
+   * 6. Automatically confirms continuation and capture when paused.
    */
   useEffect(() => {
+    let isCancelled = false;
+
+    const cleanup = () => {
+      isCancelled = true;
+      if (aiTimeoutRef.current) {
+        clearTimeout(aiTimeoutRef.current);
+        aiTimeoutRef.current = null;
+      }
+      if (aiBonusTimeoutRef.current) {
+        clearTimeout(aiBonusTimeoutRef.current);
+        aiBonusTimeoutRef.current = null;
+      }
+      expertAIClient.cancelPendingSearch();
+    };
+
     if (aiTimeoutRef.current) {
       clearTimeout(aiTimeoutRef.current);
       aiTimeoutRef.current = null;
@@ -1342,10 +1364,31 @@ export function useChannemaneGame(
       isReviewingBoard ||
       turnNotification !== null
     ) {
-      return;
+      return cleanup;
     }
 
+    const expectedDifficulty = aiDifficulty;
     const currentAI = gameState.aiPlayer ?? aiPlayer ?? "PLAYER_2";
+
+    const isStillActiveForAI = (
+      freshState: GameState,
+      requireTurnOwner: boolean
+    ): boolean => {
+      if (isCancelled) return false;
+      const effectiveMode = freshState.gameMode ?? activeModeRef.current;
+      const effectiveDiff = freshState.aiDifficulty ?? activeDifficultyRef.current;
+      const effectiveAI = freshState.aiPlayer ?? activeAiPlayerRef.current ?? "PLAYER_2";
+      if (effectiveMode !== "ai" || effectiveDiff !== expectedDifficulty) {
+        return false;
+      }
+      if (freshState.phase !== "PLAYING") {
+        return false;
+      }
+      if (requireTurnOwner && (freshState.currentPlayer !== effectiveAI || freshState.currentPlayer !== currentAI)) {
+        return false;
+      }
+      return true;
+    };
 
     // Feature 1: AI Auto-Collect Bonuses that belong to AI
     const aiBonuses = gameRef.current
@@ -1353,53 +1396,54 @@ export function useChannemaneGame(
       .filter((id) => gameState.pits[id]?.owner === currentAI);
 
     if (aiBonuses.length > 0) {
+      const targetBonusPit = aiBonuses[0];
       const bonusDelay = animationSettings.enabled ? 250 : 0;
       aiBonusTimeoutRef.current = setTimeout(() => {
         aiBonusTimeoutRef.current = null;
-        claimBonus(aiBonuses[0]);
+        const fresh = gameRef.current.getState();
+        if (
+          isStillActiveForAI(fresh, false) &&
+          fresh.pits[targetBonusPit]?.owner === currentAI &&
+          fresh.pits[targetBonusPit]?.bonusAvailable
+        ) {
+          claimBonus(targetBonusPit);
+        }
       }, bonusDelay);
-      return;
+      return cleanup;
     }
 
     // AI Turn actions require active turn to belong to AI player
     if (gameState.currentPlayer !== currentAI) {
-      return;
+      return cleanup;
     }
 
     // A. AI Starting Pit Selection
     if (interactionState === "WAITING_FOR_START") {
-      if (aiDifficulty === "beginner") {
-        const chosenPit = selectBeginnerMove(gameState, currentAI);
-        if (chosenPit === null) {
-          return;
-        }
-
+      if (expectedDifficulty === "beginner") {
         const thinkingDelay = animationSettings.enabled ? 500 : 0;
         aiTimeoutRef.current = setTimeout(() => {
           aiTimeoutRef.current = null;
           const current = gameRef.current.getState();
           if (
-            current.phase === "PLAYING" &&
-            current.currentPlayer === currentAI &&
+            isStillActiveForAI(current, true) &&
             !gameRef.current.isTurnInProgress()
           ) {
-            const pitToPlay = selectBeginnerMove(current, currentAI) ?? chosenPit;
-            if (pitToPlay !== null) {
+            const pitToPlay = selectBeginnerMove(current, currentAI);
+            if (pitToPlay !== null && isStillActiveForAI(gameRef.current.getState(), true)) {
               selectPit(pitToPlay);
             }
           }
         }, thinkingDelay);
-        return;
+        return cleanup;
       }
 
-      if (aiDifficulty === "expert") {
+      if (expectedDifficulty === "expert") {
         const thinkingDelay = animationSettings.enabled ? 300 : 0;
         aiTimeoutRef.current = setTimeout(async () => {
           aiTimeoutRef.current = null;
           const current = gameRef.current.getState();
           if (
-            current.phase === "PLAYING" &&
-            current.currentPlayer === currentAI &&
+            isStillActiveForAI(current, true) &&
             !gameRef.current.isTurnInProgress()
           ) {
             try {
@@ -1408,28 +1452,26 @@ export function useChannemaneGame(
               const freshState = gameRef.current.getState();
               if (
                 pitToPlay !== null &&
-                freshState.phase === "PLAYING" &&
-                freshState.currentPlayer === currentAI &&
+                isStillActiveForAI(freshState, true) &&
                 !gameRef.current.isTurnInProgress()
               ) {
                 selectPit(pitToPlay);
               }
             } catch {
-              // Ignore canceled search requests
+              // Ignore canceled or superseded search requests
             }
           }
         }, thinkingDelay);
-        return;
+        return cleanup;
       }
 
-      if (aiDifficulty === "master") {
+      if (expectedDifficulty === "master") {
         const thinkingDelay = animationSettings.enabled ? 300 : 0;
         aiTimeoutRef.current = setTimeout(async () => {
           aiTimeoutRef.current = null;
           const current = gameRef.current.getState();
           if (
-            current.phase === "PLAYING" &&
-            current.currentPlayer === currentAI &&
+            isStillActiveForAI(current, true) &&
             !gameRef.current.isTurnInProgress()
           ) {
             try {
@@ -1438,18 +1480,17 @@ export function useChannemaneGame(
               const freshState = gameRef.current.getState();
               if (
                 pitToPlay !== null &&
-                freshState.phase === "PLAYING" &&
-                freshState.currentPlayer === currentAI &&
+                isStillActiveForAI(freshState, true) &&
                 !gameRef.current.isTurnInProgress()
               ) {
                 selectPit(pitToPlay);
               }
             } catch {
-              // Ignore canceled search requests
+              // Ignore canceled or superseded search requests
             }
           }
         }, thinkingDelay);
-        return;
+        return cleanup;
       }
     }
 
@@ -1458,12 +1499,15 @@ export function useChannemaneGame(
       interactionState === "WAITING_FOR_CONTINUATION" &&
       highlightedContinuationPit !== null
     ) {
+      const targetPit = highlightedContinuationPit;
       const continuationDelay = animationSettings.enabled ? 350 : 0;
       aiTimeoutRef.current = setTimeout(() => {
         aiTimeoutRef.current = null;
-        confirmContinuation(highlightedContinuationPit);
+        if (isStillActiveForAI(gameRef.current.getState(), true)) {
+          confirmContinuation(targetPit);
+        }
       }, continuationDelay);
-      return;
+      return cleanup;
     }
 
     // C. AI Capture Confirmation
@@ -1471,25 +1515,18 @@ export function useChannemaneGame(
       interactionState === "WAITING_FOR_CAPTURE" &&
       highlightedCapturePit !== null
     ) {
+      const targetPit = highlightedCapturePit;
       const captureDelay = animationSettings.enabled ? 350 : 0;
       aiTimeoutRef.current = setTimeout(() => {
         aiTimeoutRef.current = null;
-        confirmCapture(highlightedCapturePit);
+        if (isStillActiveForAI(gameRef.current.getState(), true)) {
+          confirmCapture(targetPit);
+        }
       }, captureDelay);
-      return;
+      return cleanup;
     }
 
-    return () => {
-      if (aiTimeoutRef.current) {
-        clearTimeout(aiTimeoutRef.current);
-        aiTimeoutRef.current = null;
-      }
-      if (aiBonusTimeoutRef.current) {
-        clearTimeout(aiBonusTimeoutRef.current);
-        aiBonusTimeoutRef.current = null;
-      }
-      expertAIClient.cancelPendingSearch();
-    };
+    return cleanup;
   }, [
     gameMode,
     aiDifficulty,

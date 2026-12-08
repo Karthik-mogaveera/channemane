@@ -22,15 +22,26 @@ export type AIResponsePayload =
   | { pitId: number | null; diagnostics: ExpertSearchDiagnostics }
   | { pitId: number | null; diagnostics: MasterSearchDiagnostics };
 
+type ExpectedWorkerResponseType = "EXPERT_MOVE_RESULT" | "MASTER_MOVE_RESULT";
+
 class ExpertAIClient {
   private worker: Worker | null = null;
   private workerFailed = false;
   private activeRequestId = 0;
+  private expectedResponseType: ExpectedWorkerResponseType | null = null;
   private pendingResolver: ((result: any) => void) | null = null;
   private pendingRejecter: ((reason?: unknown) => void) | null = null;
+  private pendingFallback: (() => AIResponsePayload) | null = null;
 
   constructor() {
     this.initWorker();
+  }
+
+  private clearPendingState(): void {
+    this.expectedResponseType = null;
+    this.pendingResolver = null;
+    this.pendingRejecter = null;
+    this.pendingFallback = null;
   }
 
   private initWorker(): void {
@@ -58,10 +69,27 @@ class ExpertAIClient {
           return;
         }
 
+        if (data.type === "AI_SEARCH_ERROR") {
+          const rejecter = this.pendingRejecter;
+          this.clearPendingState();
+          rejecter?.(new Error(data.error));
+          return;
+        }
+
+        if (this.expectedResponseType && data.type !== this.expectedResponseType) {
+          const rejecter = this.pendingRejecter;
+          this.clearPendingState();
+          rejecter?.(
+            new Error(
+              `Mismatched AI worker response type: expected ${this.expectedResponseType}, got ${data.type}`
+            )
+          );
+          return;
+        }
+
         if (this.pendingResolver) {
           const resolver = this.pendingResolver;
-          this.pendingResolver = null;
-          this.pendingRejecter = null;
+          this.clearPendingState();
           resolver({
             pitId: data.pitId,
             diagnostics: data.diagnostics,
@@ -72,6 +100,21 @@ class ExpertAIClient {
       this.worker.onerror = () => {
         this.workerFailed = true;
         this.worker = null;
+
+        if (this.pendingResolver && this.pendingFallback) {
+          const resolver = this.pendingResolver;
+          const fallback = this.pendingFallback;
+          this.clearPendingState();
+          try {
+            resolver(fallback());
+          } catch (err) {
+            this.pendingRejecter?.(err);
+          }
+        } else if (this.pendingRejecter) {
+          const rejecter = this.pendingRejecter;
+          this.clearPendingState();
+          rejecter(new Error("AI worker failed"));
+        }
       };
     } catch {
       this.workerFailed = true;
@@ -95,8 +138,10 @@ class ExpertAIClient {
 
     if (this.worker && !this.workerFailed) {
       return new Promise((resolve, reject) => {
+        this.expectedResponseType = "EXPERT_MOVE_RESULT";
         this.pendingResolver = resolve;
         this.pendingRejecter = reject;
+        this.pendingFallback = () => selectExpertMove(state, player, config);
 
         const request: WorkerAIRequest = {
           type: "EVALUATE_EXPERT_MOVE",
@@ -111,8 +156,16 @@ class ExpertAIClient {
     }
 
     // Synchronous execution fallback (e.g. Node, Vitest JSDOM)
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      if (currentId !== this.activeRequestId) {
+        reject(new Error("Search canceled"));
+        return;
+      }
       const result = selectExpertMove(state, player, config);
+      if (currentId !== this.activeRequestId) {
+        reject(new Error("Search canceled"));
+        return;
+      }
       resolve(result);
     });
   }
@@ -133,8 +186,10 @@ class ExpertAIClient {
 
     if (this.worker && !this.workerFailed) {
       return new Promise((resolve, reject) => {
+        this.expectedResponseType = "MASTER_MOVE_RESULT";
         this.pendingResolver = resolve;
         this.pendingRejecter = reject;
+        this.pendingFallback = () => selectMasterMove(state, player, config);
 
         const request: WorkerAIRequest = {
           type: "EVALUATE_MASTER_MOVE",
@@ -149,8 +204,16 @@ class ExpertAIClient {
     }
 
     // Synchronous execution fallback (e.g. Node, Vitest JSDOM)
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      if (currentId !== this.activeRequestId) {
+        reject(new Error("Search canceled"));
+        return;
+      }
       const result = selectMasterMove(state, player, config);
+      if (currentId !== this.activeRequestId) {
+        reject(new Error("Search canceled"));
+        return;
+      }
       resolve(result);
     });
   }
@@ -161,9 +224,11 @@ class ExpertAIClient {
   public cancelPendingSearch(): void {
     this.activeRequestId++;
     if (this.pendingRejecter) {
-      this.pendingRejecter(new Error("Search canceled"));
-      this.pendingResolver = null;
-      this.pendingRejecter = null;
+      const rejecter = this.pendingRejecter;
+      this.clearPendingState();
+      rejecter(new Error("Search canceled"));
+    } else {
+      this.clearPendingState();
     }
   }
 

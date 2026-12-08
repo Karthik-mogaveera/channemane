@@ -9,7 +9,6 @@
  */
 
 import { cloneGameState } from "../board";
-import { getSelectablePits } from "../selection";
 import { playTurn } from "../game";
 import { getClaimableBonusPits } from "../bonus";
 import type { GameState, Player } from "../types";
@@ -18,6 +17,11 @@ import type {
   AIMoveCandidate,
   AIBeginnerConfig,
 } from "./types";
+import {
+  getLegalStartingPits,
+  getPlayerStateRecord,
+  getTwoPlayerOpponent,
+} from "./shared";
 
 export const DEFAULT_BEGINNER_WEIGHTS: AIEvaluationWeights = {
   captureSeedWeight: 10,
@@ -55,8 +59,9 @@ export function evaluateCandidateMove(
   }
 
   const outcome = turnResult.data;
-  const opponent: Player = player === "PLAYER_1" ? "PLAYER_2" : "PLAYER_1";
-  const playerKey = player === "PLAYER_1" ? "player1" : "player2";
+  const opponent: Player = getTwoPlayerOpponent(player);
+  const initialPlayerRecord = getPlayerStateRecord(state, player);
+  const simPlayerRecord = getPlayerStateRecord(simState, player);
 
   // Immediate capture outcome
   const capturedSeeds = outcome.captureResult?.capturedSeeds ?? 0;
@@ -79,8 +84,8 @@ export function evaluateCandidateMove(
     Boolean(outcome.matchEnded) && outcome.matchResult?.winner === player;
 
   // Immediate storage increase
-  const initialStorage = state.players[playerKey].storage;
-  const finalStorage = simState.players[playerKey].storage;
+  const initialStorage = initialPlayerRecord?.storage ?? 0;
+  const finalStorage = simPlayerRecord?.storage ?? initialStorage;
   const storageGain = Math.max(0, finalStorage - initialStorage);
 
   // Calculate score
@@ -116,10 +121,7 @@ export function generateCandidateMoves(
     return [];
   }
 
-  const legalPits = getSelectablePits(state).filter((id) => {
-    const pit = state.pits[id];
-    return pit && pit.owner === player && pit.status === "OPEN" && pit.seeds > 0;
-  });
+  const legalPits = getLegalStartingPits(state, player);
 
   const candidates: AIMoveCandidate[] = [];
 

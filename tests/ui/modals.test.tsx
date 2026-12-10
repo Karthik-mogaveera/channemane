@@ -193,4 +193,92 @@ describe("Game Modals", () => {
     fireEvent.click(overlay);
     expect(handleBack).toHaveBeenCalledTimes(2);
   });
+
+  it("omits Next Round Setup explanatory paragraph across 2P–6P settlements while preserving scores and disqualifications", () => {
+    const scenarios = [
+      {
+        label: "2P",
+        settlement: {
+          player1RemainingTransferred: 2,
+          player2RemainingTransferred: 1,
+          player1FinalStorage: 38,
+          player2FinalStorage: 32,
+          roundWinner: "PLAYER_1" as const,
+        },
+        expectDisqualifiedP3: false,
+      },
+      {
+        label: "3P with disqualification",
+        settlement: {
+          player1RemainingTransferred: 2,
+          player2RemainingTransferred: 1,
+          player3RemainingTransferred: 0,
+          player1FinalStorage: 40,
+          player2FinalStorage: 31,
+          player3FinalStorage: 4,
+          disqualifiedPlayers: ["PLAYER_3" as const],
+          roundWinner: "PLAYER_1" as const,
+        },
+        expectDisqualifiedP3: true,
+      },
+      {
+        label: "5P",
+        settlement: {
+          player1RemainingTransferred: 1,
+          player2RemainingTransferred: 1,
+          player3RemainingTransferred: 0,
+          player4RemainingTransferred: 2,
+          player5RemainingTransferred: 0,
+          player1FinalStorage: 24,
+          player2FinalStorage: 21,
+          player3FinalStorage: 19,
+          player4FinalStorage: 20,
+          player5FinalStorage: 16,
+          roundWinner: "PLAYER_1" as const,
+        },
+        expectDisqualifiedP3: false,
+      },
+      {
+        label: "6P",
+        settlement: {
+          player1RemainingTransferred: 1,
+          player2RemainingTransferred: 0,
+          player3RemainingTransferred: 1,
+          player4RemainingTransferred: 0,
+          player5RemainingTransferred: 2,
+          player6RemainingTransferred: 0,
+          player1FinalStorage: 25,
+          player2FinalStorage: 20,
+          player3FinalStorage: 19,
+          player4FinalStorage: 18,
+          player5FinalStorage: 22,
+          player6FinalStorage: 16,
+          roundWinner: "PLAYER_1" as const,
+        },
+        expectDisqualifiedP3: false,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const handleNext = vi.fn();
+      const { unmount } = render(
+        <SettlementModal
+          settlement={scenario.settlement}
+          onStartNextRound={handleNext}
+          onClose={vi.fn()}
+        />
+      );
+
+      expect(screen.queryByText(/Next Round Setup/i)).not.toBeInTheDocument();
+      expect(screen.getByTestId("round-winner-banner")).toHaveTextContent(
+        "Player 1 Wins the Round!"
+      );
+      if (scenario.expectDisqualifiedP3) {
+        expect(screen.getByTestId("settlement-p3-storage")).toHaveTextContent("Disqualified");
+      }
+      fireEvent.click(screen.getByTestId("start-next-round-btn"));
+      expect(handleNext).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+  });
 });

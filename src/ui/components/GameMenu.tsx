@@ -147,7 +147,7 @@ export const GameMenu: React.FC<GameMenuProps> = ({
             }}
           >
             <span className="game-menu-item-left">
-              <span aria-hidden="true">{isMuted ? "🔇" : "🔊"}</span>
+              
               <span>Sound</span>
             </span>
             <span
@@ -172,7 +172,7 @@ export const GameMenu: React.FC<GameMenuProps> = ({
             }}
           >
             <span className="game-menu-item-left">
-              <span aria-hidden="true">📜</span>
+              
               <span>Rules</span>
             </span>
           </button>
@@ -191,7 +191,7 @@ export const GameMenu: React.FC<GameMenuProps> = ({
             }}
           >
             <span className="game-menu-item-left">
-              <span aria-hidden="true">🔄</span>
+              
               <span>New Game</span>
             </span>
           </button>
@@ -210,7 +210,7 @@ export const GameMenu: React.FC<GameMenuProps> = ({
             }}
           >
             <span className="game-menu-item-left">
-              <span aria-hidden="true">🏠</span>
+              
               <span>Exit</span>
             </span>
           </button>

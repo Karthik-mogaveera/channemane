@@ -303,15 +303,15 @@ export const App: React.FC<AppProps> = ({
                       : comingSoonNotice.difficulty === "master"
                       ? "Master"
                       : "Selected"}{" "}
-                    AI
+                    Bot
                   </strong>{" "}
                   difficulty is currently under development.
                 </p>
               }
               message={
                 <p className="coming-soon-description">
-                  Currently, <strong>Beginner AI</strong> and <strong>Local Multiplayer</strong> are fully playable.
-                  Would you like to play against Beginner AI or choose another option?
+                  Currently, <strong>Beginner Bot</strong> and <strong>Local Multiplayer</strong> are fully playable.
+                  Would you like to play against Beginner Bot or choose another option?
                 </p>
               }
               onClose={handleBackToMenuFromComingSoon}
@@ -327,7 +327,7 @@ export const App: React.FC<AppProps> = ({
                     onClick={handlePlayBeginnerFromComingSoon}
                     data-testid="coming-soon-play-beginner-btn"
                   >
-                    🟢 Play Beginner AI
+                    🟢 Play Beginner Bot
                   </button>
                   <button
                     type="button"

@@ -32,12 +32,10 @@ export const PlayerProfile: React.FC<PlayerProfileProps> = React.memo(
     slot,
   }) => {
     const isActiveTurn = isCurrentTurn && !isEliminated;
-    const isRightAligned = slot === "upper-right" || slot === "lower-right";
-    const isVerticalSide = slot === "middle-left" || slot === "middle-right";
+    const isRightAligned =
+      slot === "upper-right" || slot === "middle-right" || slot === "lower-right";
 
-    const arrangementClass = isVerticalSide
-      ? "arrangement-vertical"
-      : isRightAligned
+    const arrangementClass = isRightAligned
       ? "arrangement-right"
       : "arrangement-left";
 

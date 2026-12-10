@@ -31,9 +31,7 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
       <div className="multiplayer-select-card">
         {/* Screen Header */}
         <div className="multiplayer-header">
-          <div className="multiplayer-badge-icon" aria-hidden="true">
-            👥
-          </div>
+         
           <h2 className="multiplayer-title">Local Multiplayer</h2>
           <p className="multiplayer-subtitle">Choose the number of players</p>
         </div>
@@ -59,19 +57,13 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
             data-testid="player-count-btn-2"
             aria-label="2 Players mode, fully playable"
           >
-            {/* <div className="menu-btn-icon" aria-hidden="true">
-              👥
-            </div> */}
+            
             <div className="menu-btn-content">
               <div className="multiplayer-title-row">
                 <span className="menu-btn-title">2 Players</span>
-                <span className="multiplayer-ready-pill" aria-label="Playable mode">
-                  Play Now
-                </span>
+                
               </div>
-              <span className="menu-btn-desc">
-                Classic 2-player Karnataka rules with 14 pits &amp; 70 seeds
-              </span>
+              
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
               →
@@ -86,19 +78,13 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
             data-testid="player-count-btn-3"
             aria-label="3 Players mode, fully playable"
           >
-            {/* <div className="menu-btn-icon" aria-hidden="true">
-              👥👤
-            </div> */}
+            
             <div className="menu-btn-content">
               <div className="multiplayer-title-row">
                 <span className="menu-btn-title">3 Players</span>
-                <span className="multiplayer-ready-pill" aria-label="Playable mode">
-                  Play Now
-                </span>
+                
               </div>
-              <span className="menu-btn-desc">
-                Traditional 3-player Karnataka rules with 15 pits &amp; 75 seeds
-              </span>
+              
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
               →
@@ -113,19 +99,13 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
             data-testid="player-count-btn-4"
             aria-label="4 Players mode, fully playable"
           >
-            {/* <div className="menu-btn-icon" aria-hidden="true">
-              👨‍👩‍👧‍👦
-            </div> */}
+            
             <div className="menu-btn-content">
               <div className="multiplayer-title-row">
                 <span className="menu-btn-title">4 Players</span>
-                <span className="multiplayer-ready-pill" aria-label="Playable mode">
-                  Play Now
-                </span>
+                
               </div>
-              <span className="menu-btn-desc">
-                Authoritative 4-player Karnataka rules with 16 pits &amp; 80 seeds
-              </span>
+              
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
               →
@@ -140,19 +120,13 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
             data-testid="player-count-btn-5"
             aria-label="5 Players mode, fully playable"
           >
-            {/* <div className="menu-btn-icon" aria-hidden="true">
-              👥👥👤
-            </div> */}
+            
             <div className="menu-btn-content">
               <div className="multiplayer-title-row">
                 <span className="menu-btn-title">5 Players</span>
-                <span className="multiplayer-ready-pill" aria-label="Playable mode">
-                  Play Now
-                </span>
+                
               </div>
-              <span className="menu-btn-desc">
-                Authoritative 5-player Karnataka rules with 20 pits &amp; 100 seeds
-              </span>
+              
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
               →
@@ -167,19 +141,13 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
             data-testid="player-count-btn-6"
             aria-label="6 Players mode, fully playable"
           >
-            {/* <div className="menu-btn-icon" aria-hidden="true">
-              👥👥👥
-            </div> */}
+            
             <div className="menu-btn-content">
               <div className="multiplayer-title-row">
                 <span className="menu-btn-title">6 Players</span>
-                <span className="multiplayer-ready-pill" aria-label="Playable mode">
-                  Play Now
-                </span>
+                
               </div>
-              <span className="menu-btn-desc">
-                Grand 6-player Karnataka rules with 24 pits &amp; 120 seeds
-              </span>
+              
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
               →
@@ -196,7 +164,7 @@ export const MultiplayerSelect: React.FC<MultiplayerSelectProps> = ({
             data-testid="multiplayer-btn-back"
             aria-label="Back to Main Menu"
           >
-            ⬅️ Back to Main Menu
+            Back to Main Menu
           </button>
         </div>
       </div>

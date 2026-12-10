@@ -24,12 +24,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       <div className="main-menu-card">
         {/* Cultural Header & Emblem */}
         <div className="main-menu-header">
-          <div className="menu-emblem" aria-hidden="true">
-            🏛️
-          </div>
+          
           <h1 className="menu-brand-title">CHANNEMANE</h1>
-          <p className="menu-brand-kannada">ಪಾರಂಪರಿಕ ಚನ್ನೆಮಣೆ ಆಟ</p>
-          <p className="menu-brand-subtitle">Royal Karnataka Mancala Engine</p>
         </div>
 
         {/* Decorative Brass Separator */}
@@ -41,19 +37,19 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
         {/* Primary Navigation Options */}
         <nav className="main-menu-options" aria-label="Game Modes">
-          {/* 1. Play with AI */}
+          {/* 1. Play with Bot */}
           <button
             type="button"
             className="menu-option-btn"
             onClick={onPlayAI}
             data-testid="menu-btn-ai"
-            aria-label="Play with AI mode"
+            aria-label="Play with Bot mode"
           >
             <div className="menu-btn-icon" aria-hidden="true">
               🤖
             </div>
             <div className="menu-btn-content">
-              <span className="menu-btn-title">Play with AI</span>
+              <span className="menu-btn-title">Play with Bot</span>
               <span className="menu-btn-desc">
                 Challenge the computer at your preferred difficulty
               </span>
@@ -77,7 +73,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <div className="menu-btn-content">
               <span className="menu-btn-title">Local Multiplayer</span>
               <span className="menu-btn-desc">
-                Pass &amp; play with a friend on the same device
+                Pass &amp; play with friends on the same device
               </span>
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
@@ -109,9 +105,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </nav>
 
         {/* Footer Note */}
-        <div className="main-menu-footer">
-          <span>70 Seeds · 14 Pits · 2 Players · Ancient Coastal Heritage</span>
-        </div>
+       
       </div>
     </div>
   );

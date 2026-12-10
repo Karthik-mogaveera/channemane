@@ -1278,7 +1278,7 @@ export function useChannemaneGame(
     if (gameMode === "ai") {
       const currentAI = gameState.aiPlayer ?? aiPlayer ?? "PLAYER_2";
       notificationText =
-        gameState.currentPlayer === currentAI ? "AI turn" : "Your turn";
+        gameState.currentPlayer === currentAI ? "Bot turn" : "Your turn";
     } else {
       notificationText =
         gameState.currentPlayer === "PLAYER_1"

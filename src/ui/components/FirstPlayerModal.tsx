@@ -55,7 +55,7 @@ export const FirstPlayerModal: React.FC<FirstPlayerModalProps> = ({
             Who will Play first
           </h2>
           <p className="first-player-subtitle">
-            Choose who takes the opening turn against <strong>{difficultyLabel} AI</strong>
+            Choose who takes the opening turn against <strong>{difficultyLabel} Bot</strong>
           </p>
         </div>
 
@@ -98,14 +98,14 @@ export const FirstPlayerModal: React.FC<FirstPlayerModalProps> = ({
             className="first-player-option-btn first-player-ai"
             onClick={() => onSelectFirstPlayer("ai")}
             data-testid="first-player-ai-btn"
-            aria-label="AI takes first turn"
+            aria-label="Bot takes first turn"
           >
             <div className="first-player-icon" aria-hidden="true">
               🤖
             </div>
             <div className="first-player-content">
-              <span className="first-player-title">AI</span>
-              <span className="first-player-desc">AI takes the opening turn</span>
+              <span className="first-player-title">Bot</span>
+              <span className="first-player-desc">Bot takes the opening turn</span>
             </div>
             <span className="menu-btn-arrow" aria-hidden="true">
               →
@@ -122,7 +122,7 @@ export const FirstPlayerModal: React.FC<FirstPlayerModalProps> = ({
             data-testid="first-player-back-btn"
             aria-label="Back to Difficulty Selection"
           >
-            ⬅️ Back
+            Back
           </button>
         </div>
       </div>

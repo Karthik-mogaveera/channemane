@@ -18,7 +18,7 @@ export const TurnNotification: React.FC<TurnNotificationProps> = ({
     return null;
   }
 
-  const isAI = notification.includes("AI");
+  const isAI = notification.includes("Bot") || notification.includes("AI");
   const isP1 = notification.includes("Player 1");
   const isP2 = notification.includes("Player 2");
   const isP3 = notification.includes("Player 3");

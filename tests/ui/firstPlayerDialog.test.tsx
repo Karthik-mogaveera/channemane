@@ -51,7 +51,7 @@ describe("Who will Play first Dialog (Feature 2)", () => {
 
     expect(screen.getByTestId("first-player-modal")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Who will Play first/i })).toBeInTheDocument();
-    expect(screen.getByText(/Expert AI/i)).toBeInTheDocument();
+    expect(screen.getByText(/Expert Bot/i)).toBeInTheDocument();
   });
 
   it("Test 3: Selecting Master opens 'Who will Play first' dialog", () => {
@@ -62,7 +62,7 @@ describe("Who will Play first Dialog (Feature 2)", () => {
 
     expect(screen.getByTestId("first-player-modal")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Who will Play first/i })).toBeInTheDocument();
-    expect(screen.getByText(/Master AI/i)).toBeInTheDocument();
+    expect(screen.getByText(/Master Bot/i)).toBeInTheDocument();
   });
 
   it("Test 4: Selecting 'Player' starts Beginner game with Player 1 taking opening turn", () => {

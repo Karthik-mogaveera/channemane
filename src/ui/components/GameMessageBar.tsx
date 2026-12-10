@@ -148,7 +148,7 @@ export const GameMessageBar: React.FC<GameMessageBarProps> = ({
   let playerClass = getPlayerTurnClass(currentPlayer);
   let indicatorDotColor = getPlayerDotColor(currentPlayer);
 
-  let statusText = isAITurn ? `${playerText}'S TURN (AI)` : `${playerText}'S TURN`;
+  let statusText = isAITurn ? `${playerText}'S TURN (BOT)` : `${playerText}'S TURN`;
 
   if (lastActionError) {
     statusText = lastActionError;

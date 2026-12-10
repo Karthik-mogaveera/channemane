@@ -105,8 +105,8 @@ describe("Expert AI UI & Turn Orchestration Integration", () => {
       />
     );
 
-    // Initial check: PLAYER_2 (AI) turn with 'AI turn' popup
-    expect(screen.getByTestId("turn-notification-popup")).toHaveTextContent("AI turn");
+    // Initial check: PLAYER_2 (AI) turn with 'Bot turn' popup
+    expect(screen.getByTestId("turn-notification-popup")).toHaveTextContent("Bot turn");
 
     // Advance past turn notification (800ms)
     await act(async () => {

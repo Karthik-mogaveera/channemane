@@ -28,9 +28,9 @@ export const DifficultySelect: React.FC<DifficultySelectProps> = ({
           <div className="difficulty-badge-icon" aria-hidden="true">
             🤖
           </div>
-          <h2 className="difficulty-title">Select AI Difficulty</h2>
+          <h2 className="difficulty-title">Select Bot Difficulty</h2>
           <p className="difficulty-subtitle">
-            Choose the challenge level for your AI opponent
+            Choose the challenge level for your Bot opponent
           </p>
         </div>
 
@@ -42,27 +42,21 @@ export const DifficultySelect: React.FC<DifficultySelectProps> = ({
         </div>
 
         {/* 3 Difficulty Options */}
-        <div className="difficulty-options" role="group" aria-label="AI Difficulty Levels">
+        <div className="difficulty-options" role="group" aria-label="Bot Difficulty Levels">
           {/* 1. Beginner */}
           <button
             type="button"
             className="difficulty-option-btn difficulty-beginner"
             onClick={() => onSelectDifficulty("beginner")}
             data-testid="difficulty-btn-beginner"
-            aria-label="Beginner AI difficulty"
+            aria-label="Beginner Bot difficulty"
           >
-            <div className="difficulty-level-indicator" aria-hidden="true">
-              🟢
-            </div>
+            
             <div className="difficulty-btn-content">
               <span className="difficulty-btn-title">Beginner</span>
-              <span className="difficulty-btn-desc">
-                Relaxed gameplay, ideal for learning Channemane rules and sowing mechanics
-              </span>
+              
             </div>
-            <span className="menu-btn-arrow" aria-hidden="true">
-              →
-            </span>
+            
           </button>
 
           {/* 2. Expert */}
@@ -71,20 +65,14 @@ export const DifficultySelect: React.FC<DifficultySelectProps> = ({
             className="difficulty-option-btn difficulty-expert"
             onClick={() => onSelectDifficulty("expert")}
             data-testid="difficulty-btn-expert"
-            aria-label="Expert AI difficulty"
+            aria-label="Expert Bot difficulty"
           >
-            <div className="difficulty-level-indicator" aria-hidden="true">
-              🟡
-            </div>
+            
             <div className="difficulty-btn-content">
               <span className="difficulty-btn-title">Expert</span>
-              <span className="difficulty-btn-desc">
-                Balanced tactical gameplay with active capture planning and bonus defense
-              </span>
+              
             </div>
-            <span className="menu-btn-arrow" aria-hidden="true">
-              →
-            </span>
+            
           </button>
 
           {/* 3. Master */}
@@ -93,20 +81,14 @@ export const DifficultySelect: React.FC<DifficultySelectProps> = ({
             className="difficulty-option-btn difficulty-master"
             onClick={() => onSelectDifficulty("master")}
             data-testid="difficulty-btn-master"
-            aria-label="Master AI difficulty"
+            aria-label="Master Bot difficulty"
           >
-            <div className="difficulty-level-indicator" aria-hidden="true">
-              🔴
-            </div>
+            
             <div className="difficulty-btn-content">
               <span className="difficulty-btn-title">Master</span>
-              <span className="difficulty-btn-desc">
-                Uncompromising tactical evaluation, pit starvation, and round settlement control
-              </span>
+              
             </div>
-            <span className="menu-btn-arrow" aria-hidden="true">
-              →
-            </span>
+            
           </button>
         </div>
 
@@ -119,7 +101,7 @@ export const DifficultySelect: React.FC<DifficultySelectProps> = ({
             data-testid="difficulty-btn-back"
             aria-label="Back to Main Menu"
           >
-            ⬅️ Back to Main Menu
+            Back to Main Menu
           </button>
         </div>
       </div>

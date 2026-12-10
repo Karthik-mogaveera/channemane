@@ -339,4 +339,66 @@ test.describe("Responsive 2P–6P Spatial Layout & Geometry E2E Suite", () => {
     await expect(page.getByText("Rotate Your Device")).toBeVisible();
     await context.close();
   });
+
+  for (const vp of [
+    { width: 1366, height: 768, name: "desktop-1366x768" },
+    { width: 1024, height: 768, name: "tablet-1024x768" },
+    { width: 740, height: 360, name: "mobile-landscape-740x360" },
+    { width: 640, height: 360, name: "mobile-landscape-640x360" },
+  ]) {
+    test(`verifies horizontal seed-count side placement without avatar/name overlap in 5P and 6P at ${vp.name}`, async ({
+      page,
+    }) => {
+      const checkPlayerAlignment = async (playerNum: number, expectedSide: "left" | "right") => {
+        const rects = await page.evaluate((p) => {
+          const r = (id: string) => {
+            const el = document.querySelector(`[data-testid="${id}"]`);
+            if (!el) return null;
+            const b = el.getBoundingClientRect();
+            return { x: b.x, y: b.y, width: b.width, height: b.height };
+          };
+          return {
+            avatar: r(`player-avatar-${p}`),
+            storage: r(`player-storage-${p}`),
+            label: r(`player-label-${p}`),
+          };
+        }, playerNum);
+
+        expect(rects.avatar).not.toBeNull();
+        expect(rects.storage).not.toBeNull();
+        expect(rects.label).not.toBeNull();
+
+        if (expectedSide === "left") {
+          expect(rects.storage!.x + rects.storage!.width).toBeLessThanOrEqual(rects.avatar!.x + 1);
+        } else {
+          expect(rects.storage!.x).toBeGreaterThanOrEqual(rects.avatar!.x + rects.avatar!.width - 1);
+        }
+
+        // Seed count must sit horizontally beside avatar and never overlap avatar or player name
+        expect(rectsOverlap(rects.storage!, rects.avatar!, 0.5)).toBe(false);
+        expect(rectsOverlap(rects.storage!, rects.label!, 0.5)).toBe(false);
+      };
+
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+
+      // 5-Player mode: P3 middle-right seed count on LEFT, matching P2 & P5
+      await launchPlayerCount(page, 5);
+      await assertZeroOverflowAndNoOverlaps(page, 5, vp);
+      await checkPlayerAlignment(1, "right");
+      await checkPlayerAlignment(2, "left");
+      await checkPlayerAlignment(3, "left");
+      await checkPlayerAlignment(4, "right");
+      await checkPlayerAlignment(5, "left");
+
+      // 6-Player mode: P3 middle-right seed count on LEFT, P4 middle-left seed count on RIGHT
+      await launchPlayerCount(page, 6);
+      await assertZeroOverflowAndNoOverlaps(page, 6, vp);
+      await checkPlayerAlignment(1, "right");
+      await checkPlayerAlignment(2, "left");
+      await checkPlayerAlignment(3, "left");
+      await checkPlayerAlignment(4, "right");
+      await checkPlayerAlignment(5, "right");
+      await checkPlayerAlignment(6, "left");
+    });
+  }
 });

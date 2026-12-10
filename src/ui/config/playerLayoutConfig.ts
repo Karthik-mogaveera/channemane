@@ -94,7 +94,7 @@ export function getPlayerStateEntry(
 
 export function formatPlayerDisplayName(player: Player, isAI = false): string {
   const num = player.replace("PLAYER_", "");
-  return isAI ? `Player ${num} (AI)` : `Player ${num}`;
+  return isAI ? `Player ${num} (Bot)` : `Player ${num}`;
 }
 
 export function hasSideRailProfiles(playerCount: SupportedPlayerCount): boolean {

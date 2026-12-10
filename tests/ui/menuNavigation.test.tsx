@@ -33,7 +33,7 @@ describe("Main Menu & Game Mode Navigation Flow", () => {
     const rulesBtn = screen.getByTestId("menu-btn-rules");
 
     expect(aiBtn).toBeInTheDocument();
-    expect(aiBtn).toHaveTextContent(/Play with AI/i);
+    expect(aiBtn).toHaveTextContent(/Play with Bot/i);
 
     expect(localBtn).toBeInTheDocument();
     expect(localBtn).toHaveTextContent(/Local Multiplayer/i);

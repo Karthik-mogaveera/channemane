@@ -267,7 +267,7 @@ describe("Adaptive Multiplayer Game Screen Layout (2P–6P)", () => {
         aiPlayer="PLAYER_2"
       />
     );
-    expect(screen.getByTestId("turn-status-text")).toHaveTextContent("PLAYER 2'S TURN (AI)");
+    expect(screen.getByTestId("turn-status-text")).toHaveTextContent("PLAYER 2'S TURN (BOT)");
 
     rerender(
       <GameMessageBar
@@ -317,5 +317,64 @@ describe("Adaptive Multiplayer Game Screen Layout (2P–6P)", () => {
 
     fireEvent.keyDown(dropdown, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByTestId("menu-item-sound"));
+  });
+
+  it("aligns seed counts horizontally beside profiles across 5P and 6P (5P P3 left; 6P P3 left & P4 right)", () => {
+    // 5-Player mode: P1 & P4 (left-aligned -> seed right), P2, P3 & P5 (right-aligned -> seed left)
+    const state5 = createInitialGame("PLAYER_1", "local", null, "PLAYER_2", 5);
+    const view5 = render(
+      <App initialScreen="GAME" initialGameMode="local" initialGameState={state5} />
+    );
+
+    expect(screen.getByTestId("player-card-1")).toHaveClass("arrangement-left");
+    expect(screen.getByTestId("player-card-2")).toHaveClass("arrangement-right");
+    expect(screen.getByTestId("player-card-3")).toHaveClass("arrangement-right");
+    expect(screen.getByTestId("player-card-3")).not.toHaveClass("arrangement-vertical");
+    expect(screen.getByTestId("player-card-3")).toHaveAttribute("data-slot", "middle-right");
+    expect(screen.getByTestId("player-card-4")).toHaveClass("arrangement-left");
+    expect(screen.getByTestId("player-card-5")).toHaveClass("arrangement-right");
+    view5.unmount();
+
+    // 6-Player mode: P1, P4 & P5 (arrangement-left -> seed right); P2, P3 & P6 (arrangement-right -> seed left)
+    const state6 = createInitialGame("PLAYER_1", "local", null, "PLAYER_2", 6);
+    render(<App initialScreen="GAME" initialGameMode="local" initialGameState={state6} />);
+
+    expect(screen.getByTestId("player-card-1")).toHaveClass("arrangement-left");
+    expect(screen.getByTestId("player-card-2")).toHaveClass("arrangement-right");
+    expect(screen.getByTestId("player-card-3")).toHaveClass("arrangement-right");
+    expect(screen.getByTestId("player-card-3")).not.toHaveClass("arrangement-vertical");
+    expect(screen.getByTestId("player-card-3")).toHaveAttribute("data-slot", "middle-right");
+    expect(screen.getByTestId("player-card-4")).toHaveClass("arrangement-left");
+    expect(screen.getByTestId("player-card-4")).not.toHaveClass("arrangement-vertical");
+    expect(screen.getByTestId("player-card-4")).toHaveAttribute("data-slot", "middle-left");
+    expect(screen.getByTestId("player-card-5")).toHaveClass("arrangement-left");
+    expect(screen.getByTestId("player-card-6")).toHaveClass("arrangement-right");
+  });
+
+  it("displays Bot terminology across menu, difficulty, opening-turn modal, profile label, and message bar", () => {
+    render(<App />);
+
+    const botMenuBtn = screen.getByTestId("menu-btn-ai");
+    expect(botMenuBtn).toHaveTextContent("Play with Bot");
+    expect(botMenuBtn).toHaveAttribute("aria-label", "Play with Bot mode");
+    fireEvent.click(botMenuBtn);
+
+    expect(screen.getByRole("heading", { name: "Select Bot Difficulty" })).toBeInTheDocument();
+    expect(screen.getByText("Choose the challenge level for your Bot opponent")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bot Difficulty Levels" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("difficulty-btn-master"));
+    expect(screen.getByTestId("first-player-modal")).toHaveTextContent(/Master Bot/i);
+    const botFirstBtn = screen.getByTestId("first-player-ai-btn");
+    expect(botFirstBtn).toHaveAttribute("aria-label", "Bot takes first turn");
+    expect(botFirstBtn).toHaveTextContent("Bot");
+    expect(botFirstBtn).toHaveTextContent("Bot takes the opening turn");
+
+    fireEvent.click(botFirstBtn);
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-game-mode", "ai");
+    expect(screen.getByTestId("game-screen-layout")).toHaveAttribute("data-ai-difficulty", "master");
+    expect(screen.getByTestId("player-label-2")).toHaveTextContent("Player 2 (Bot)");
+    expect(screen.getByTestId("turn-notification-text")).toHaveTextContent("Bot turn");
+    expect(screen.getByTestId("turn-status-text")).toHaveTextContent("PLAYER 2'S TURN (BOT)");
   });
 });

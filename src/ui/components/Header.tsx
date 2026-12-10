@@ -43,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
           {gameMode && (
             <span className="game-mode-tag" data-testid="game-mode-tag">
               {gameMode === "ai"
-                ? `🤖 AI (${aiDifficulty ? aiDifficulty.toUpperCase() : "STANDARD"})`
+                ? `🤖 BOT (${aiDifficulty ? aiDifficulty.toUpperCase() : "STANDARD"})`
                 : playerCount === 6
                 ? "👥 LOCAL 6P"
                 : playerCount === 5
@@ -68,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
             data-testid="main-menu-btn"
             title="Return to Main Menu"
           >
-            🏠 Menu
+          Menu
           </button>
         )}
 
@@ -107,7 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-label="View Game Rules"
           data-testid="rules-btn"
         >
-          📜 Rules
+          Rules
         </button>
 
         <button
@@ -117,7 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-label="Restart Match"
           data-testid="restart-btn"
         >
-          🔄 New Game
+          New Game
         </button>
       </div>
     </header>

@@ -82,9 +82,9 @@ describe("Turn-Start Notifications (Feature 3)", () => {
       fireEvent.click(screen.getByTestId("first-player-ai-btn"));
     });
 
-    // "AI turn" popup is visible!
+    // "Bot turn" popup is visible!
     expect(screen.getByTestId("turn-notification-popup")).toBeInTheDocument();
-    expect(screen.getByTestId("turn-notification-text")).toHaveTextContent("AI turn");
+    expect(screen.getByTestId("turn-notification-text")).toHaveTextContent("Bot turn");
 
     // Fast-forward 400ms (notification still active)
     act(() => {

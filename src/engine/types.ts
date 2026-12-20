@@ -164,13 +164,17 @@ export type TurnAnimationEvent =
 export function isPlayer(
   value: unknown,
   allowThreePlayer = false,
-  allowFourPlayer = false
+  allowFourPlayer = false,
+  allowFivePlayer = false,
+  allowSixPlayer = false
 ): value is Player {
   return (
     value === "PLAYER_1" ||
     value === "PLAYER_2" ||
     (allowThreePlayer && value === "PLAYER_3") ||
-    (allowFourPlayer && value === "PLAYER_4")
+    (allowFourPlayer && value === "PLAYER_4") ||
+    (allowFivePlayer && value === "PLAYER_5") ||
+    (allowSixPlayer && value === "PLAYER_6")
   );
 }
 

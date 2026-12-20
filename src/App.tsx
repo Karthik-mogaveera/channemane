@@ -48,7 +48,7 @@ export const App: React.FC<AppProps> = ({
   } | null>(null);
   const [wipPlayerCount, setWipPlayerCount] = useState<MultiplayerPlayerCount | null>(null);
   const [chosenStartingPlayer, setChosenStartingPlayer] =
-    useState<Player>("PLAYER_1");
+    useState<Player>(initialGameState?.startingPlayer ?? "PLAYER_1");
   const [cameraMode, setCameraMode] = useState<BoardCameraMode>("TOP");
   const [pendingConfirmation, setPendingConfirmation] = useState<"NEW_GAME" | "EXIT" | null>(
     null

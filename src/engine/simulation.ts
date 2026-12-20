@@ -3,7 +3,13 @@
  * Strictly follows Phase 1 Specification (Section 56)
  */
 
-import { createInitialGame, cloneGameState, verifySeedConservation, getNextActivePlayer } from "./board";
+import {
+  createInitialGame,
+  cloneGameState,
+  verifySeedConservation,
+  getNextActivePlayer,
+  getPlayerStorage,
+} from "./board";
 import { getSelectablePits } from "./selection";
 import { validatePitSelection } from "./selection";
 import { pickupSeeds } from "./pickup";
@@ -181,7 +187,18 @@ export class ChannemaneGame {
    * Returns the final TurnResult of the most recently completed turn.
    */
   public getLastTurnResult(): TurnResult | null {
-    return this.turnContext?.turnResult ?? null;
+    const res = this.turnContext?.turnResult;
+    if (!res) return null;
+    if (!res.roundSettlement?.preSettlementState) {
+      return res;
+    }
+    return {
+      ...res,
+      roundSettlement: {
+        ...res.roundSettlement,
+        preSettlementState: cloneGameState(res.roundSettlement.preSettlementState),
+      },
+    };
   }
 
   /**
@@ -336,10 +353,11 @@ export class ChannemaneGame {
       this.state.pits
     );
 
-    // If next open pit has seeds -> Continuous Sowing Pause
+    // If next open pit has seeds -> Continuous Sowing Pause (capped consistently with sowFromPit)
     if (
       nextOpenAfterEnd !== null &&
-      this.state.pits[nextOpenAfterEnd].seeds > 0
+      this.state.pits[nextOpenAfterEnd].seeds > 0 &&
+      this.turnContext.scoopsCount < 1000
     ) {
       this.turnContext.awaitingContinuationPitId = nextOpenAfterEnd;
       return {
@@ -448,14 +466,7 @@ export class ChannemaneGame {
         capturedPitId: captureResult.capturedPitId,
         seedsCaptured: captureResult.capturedSeeds,
         capturingPlayer: this.state.currentPlayer,
-        newStorageTotal:
-          this.state.currentPlayer === "PLAYER_1"
-            ? this.state.players.player1.storage
-            : this.state.currentPlayer === "PLAYER_2"
-            ? this.state.players.player2.storage
-            : this.state.currentPlayer === "PLAYER_3"
-            ? this.state.players.player3?.storage ?? 0
-            : this.state.players.player4?.storage ?? 0,
+        newStorageTotal: getPlayerStorage(this.state, this.state.currentPlayer),
       });
     }
 
@@ -481,6 +492,7 @@ export class ChannemaneGame {
       capturedSeeds: 0,
     };
 
+    this.state.lastPit = this.turnContext.lastDestinationPit;
     transitionTurnPhase(this.state, "TURN_END");
     let roundEnded = false;
     let roundSettlement: RoundSettlementResult | undefined;
@@ -534,7 +546,10 @@ export class ChannemaneGame {
           }
         }
       }
-      this.state.turnPhase = "PLAYER_TURN";
+      if (!roundEnded) {
+        this.state.turnPhase = "PLAYER_TURN";
+        this.state.selectedPit = null;
+      }
     }
 
     this.turnContext.isComplete = true;
@@ -605,15 +620,29 @@ export class ChannemaneGame {
       return { success: false, error: startRes.error };
     }
 
+    const maxSteps = 20000;
+    let steps = 0;
     while (this.isTurnInProgress()) {
+      if (++steps > maxSteps) {
+        return {
+          success: false,
+          error: "Turn execution exceeded maximum safe step count",
+        };
+      }
       const awaitingCont = this.getAwaitingContinuationPit();
       if (awaitingCont !== null) {
-        this.continueSowing(awaitingCont);
+        const contRes = this.continueSowing(awaitingCont);
+        if (!contRes.success) {
+          return { success: false, error: contRes.error };
+        }
         continue;
       }
       const awaitingCap = this.getAwaitingCapturePit();
       if (awaitingCap !== null) {
-        this.confirmCapture(awaitingCap);
+        const capRes = this.confirmCapture(awaitingCap);
+        if (!capRes.success) {
+          return { success: false, error: capRes.error };
+        }
         continue;
       }
       const stepRes = this.stepTurn();

@@ -44,6 +44,37 @@ class ExpertAIClient {
     this.pendingFallback = null;
   }
 
+  private sanitizeWorkerConfig<T extends { rng?: unknown }>(config?: T): T | undefined {
+    if (!config) return undefined;
+    // Functions (such as injectable PRNG callbacks) cannot be structured-cloned via postMessage.
+    const clone: Record<string, unknown> = { ...config };
+    if ("rng" in clone) {
+      delete clone.rng;
+    }
+    return clone as T;
+  }
+
+  private recoverWithFallback(fallbackErrorPrefix: string): void {
+    this.workerFailed = true;
+    this.worker = null;
+
+    if (this.pendingResolver && this.pendingFallback) {
+      const resolver = this.pendingResolver;
+      const rejecter = this.pendingRejecter;
+      const fallback = this.pendingFallback;
+      this.clearPendingState();
+      try {
+        resolver(fallback());
+      } catch (err) {
+        rejecter?.(err);
+      }
+    } else if (this.pendingRejecter) {
+      const rejecter = this.pendingRejecter;
+      this.clearPendingState();
+      rejecter(new Error(fallbackErrorPrefix));
+    }
+  }
+
   private initWorker(): void {
     if (
       typeof window === "undefined" ||
@@ -98,28 +129,82 @@ class ExpertAIClient {
       };
 
       this.worker.onerror = () => {
-        this.workerFailed = true;
-        this.worker = null;
+        this.recoverWithFallback("AI worker failed");
+      };
 
-        if (this.pendingResolver && this.pendingFallback) {
-          const resolver = this.pendingResolver;
-          const fallback = this.pendingFallback;
-          this.clearPendingState();
-          try {
-            resolver(fallback());
-          } catch (err) {
-            this.pendingRejecter?.(err);
-          }
-        } else if (this.pendingRejecter) {
-          const rejecter = this.pendingRejecter;
-          this.clearPendingState();
-          rejecter(new Error("AI worker failed"));
-        }
+      this.worker.onmessageerror = () => {
+        this.recoverWithFallback("AI worker message deserialization failed");
       };
     } catch {
       this.workerFailed = true;
       this.worker = null;
     }
+  }
+
+  private dispatchSearch<TResult extends AIResponsePayload>(
+    requestType: WorkerAIRequest["type"],
+    expectedResponseType: ExpectedWorkerResponseType,
+    state: GameState,
+    player: Player,
+    config: ExpertSearchConfig | MasterSearchConfig | undefined,
+    fallback: () => TResult
+  ): Promise<TResult> {
+    this.cancelPendingSearch();
+
+    this.activeRequestId++;
+    const currentId = this.activeRequestId;
+
+    if (this.worker && !this.workerFailed) {
+      return new Promise((resolve, reject) => {
+        this.expectedResponseType = expectedResponseType;
+        this.pendingResolver = resolve;
+        this.pendingRejecter = reject;
+        this.pendingFallback = fallback;
+
+        const safeConfig = this.sanitizeWorkerConfig(config);
+        const request: WorkerAIRequest =
+          requestType === "EVALUATE_EXPERT_MOVE"
+            ? {
+                type: "EVALUATE_EXPERT_MOVE",
+                requestId: currentId,
+                state,
+                player,
+                config: safeConfig as ExpertSearchConfig | undefined,
+              }
+            : {
+                type: "EVALUATE_MASTER_MOVE",
+                requestId: currentId,
+                state,
+                player,
+                config: safeConfig as MasterSearchConfig | undefined,
+              };
+
+        try {
+          this.worker?.postMessage(request);
+        } catch (err) {
+          this.clearPendingState();
+          try {
+            resolve(fallback());
+          } catch (fallbackErr) {
+            reject(fallbackErr instanceof Error ? fallbackErr : err);
+          }
+        }
+      });
+    }
+
+    // Synchronous execution fallback (e.g. Node, Vitest JSDOM)
+    return new Promise((resolve, reject) => {
+      if (currentId !== this.activeRequestId) {
+        reject(new Error("Search canceled"));
+        return;
+      }
+      const result = fallback();
+      if (currentId !== this.activeRequestId) {
+        reject(new Error("Search canceled"));
+        return;
+      }
+      resolve(result);
+    });
   }
 
   /**
@@ -131,43 +216,14 @@ class ExpertAIClient {
     player: Player,
     config?: ExpertSearchConfig
   ): Promise<{ pitId: number | null; diagnostics: ExpertSearchDiagnostics }> {
-    this.cancelPendingSearch();
-
-    this.activeRequestId++;
-    const currentId = this.activeRequestId;
-
-    if (this.worker && !this.workerFailed) {
-      return new Promise((resolve, reject) => {
-        this.expectedResponseType = "EXPERT_MOVE_RESULT";
-        this.pendingResolver = resolve;
-        this.pendingRejecter = reject;
-        this.pendingFallback = () => selectExpertMove(state, player, config);
-
-        const request: WorkerAIRequest = {
-          type: "EVALUATE_EXPERT_MOVE",
-          requestId: currentId,
-          state,
-          player,
-          config,
-        };
-
-        this.worker?.postMessage(request);
-      });
-    }
-
-    // Synchronous execution fallback (e.g. Node, Vitest JSDOM)
-    return new Promise((resolve, reject) => {
-      if (currentId !== this.activeRequestId) {
-        reject(new Error("Search canceled"));
-        return;
-      }
-      const result = selectExpertMove(state, player, config);
-      if (currentId !== this.activeRequestId) {
-        reject(new Error("Search canceled"));
-        return;
-      }
-      resolve(result);
-    });
+    return this.dispatchSearch(
+      "EVALUATE_EXPERT_MOVE",
+      "EXPERT_MOVE_RESULT",
+      state,
+      player,
+      config,
+      () => selectExpertMove(state, player, config)
+    );
   }
 
   /**
@@ -179,43 +235,14 @@ class ExpertAIClient {
     player: Player,
     config?: MasterSearchConfig
   ): Promise<{ pitId: number | null; diagnostics: MasterSearchDiagnostics }> {
-    this.cancelPendingSearch();
-
-    this.activeRequestId++;
-    const currentId = this.activeRequestId;
-
-    if (this.worker && !this.workerFailed) {
-      return new Promise((resolve, reject) => {
-        this.expectedResponseType = "MASTER_MOVE_RESULT";
-        this.pendingResolver = resolve;
-        this.pendingRejecter = reject;
-        this.pendingFallback = () => selectMasterMove(state, player, config);
-
-        const request: WorkerAIRequest = {
-          type: "EVALUATE_MASTER_MOVE",
-          requestId: currentId,
-          state,
-          player,
-          config,
-        };
-
-        this.worker?.postMessage(request);
-      });
-    }
-
-    // Synchronous execution fallback (e.g. Node, Vitest JSDOM)
-    return new Promise((resolve, reject) => {
-      if (currentId !== this.activeRequestId) {
-        reject(new Error("Search canceled"));
-        return;
-      }
-      const result = selectMasterMove(state, player, config);
-      if (currentId !== this.activeRequestId) {
-        reject(new Error("Search canceled"));
-        return;
-      }
-      resolve(result);
-    });
+    return this.dispatchSearch(
+      "EVALUATE_MASTER_MOVE",
+      "MASTER_MOVE_RESULT",
+      state,
+      player,
+      config,
+      () => selectMasterMove(state, player, config)
+    );
   }
 
   /**

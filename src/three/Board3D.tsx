@@ -298,11 +298,14 @@ export const Board3D: React.FC<Board3DProps> = ({
     }
   }, [isAnimating, snapshot.activeSettlement, authoritativeGameState, visualEvents.length, coordinator]);
 
+  const latestAuthStateRef = useRef(authoritativeGameState);
+  latestAuthStateRef.current = authoritativeGameState;
+
   const handleContextLost = useCallback((event: Event) => {
     event.preventDefault();
     setContextLost(true);
-    coordinator.cancelAndReconcile(authoritativeGameState);
-  }, [coordinator, authoritativeGameState]);
+    coordinator.cancelAndReconcile(latestAuthStateRef.current);
+  }, [coordinator]);
 
   const handleContextRestored = useCallback(() => {
     setContextLost(false);

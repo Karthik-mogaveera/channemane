@@ -51,24 +51,29 @@ describe("Local Multiplayer Player Count Selection", () => {
     const btn6 = screen.getByTestId("player-count-btn-6");
 
     expect(btn2).toBeInTheDocument();
+    expect(btn2).toBeEnabled();
     expect(btn2).toHaveTextContent("2 Players");
-    expect(btn2).toHaveTextContent("Play Now");
+    expect(btn2).toHaveAttribute("aria-label", "2 Players mode, fully playable");
 
     expect(btn3).toBeInTheDocument();
+    expect(btn3).toBeEnabled();
     expect(btn3).toHaveTextContent("3 Players");
-    expect(btn3).toHaveTextContent("Play Now");
+    expect(btn3).toHaveAttribute("aria-label", "3 Players mode, fully playable");
 
     expect(btn4).toBeInTheDocument();
+    expect(btn4).toBeEnabled();
     expect(btn4).toHaveTextContent("4 Players");
-    expect(btn4).toHaveTextContent("Play Now");
+    expect(btn4).toHaveAttribute("aria-label", "4 Players mode, fully playable");
 
     expect(btn5).toBeInTheDocument();
+    expect(btn5).toBeEnabled();
     expect(btn5).toHaveTextContent("5 Players");
-    expect(btn5).toHaveTextContent("Play Now");
+    expect(btn5).toHaveAttribute("aria-label", "5 Players mode, fully playable");
 
     expect(btn6).toBeInTheDocument();
+    expect(btn6).toBeEnabled();
     expect(btn6).toHaveTextContent("6 Players");
-    expect(btn6).toHaveTextContent("Play Now");
+    expect(btn6).toHaveAttribute("aria-label", "6 Players mode, fully playable");
 
     // Board is not mounted yet
     expect(screen.queryByTestId("channemane-board-3d")).not.toBeInTheDocument();

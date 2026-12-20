@@ -13,7 +13,12 @@ import type {
   GameMode,
   AIDifficulty,
 } from "../../engine/types";
-import { selectBeginnerMove, expertAIClient } from "../../engine/ai";
+import {
+  selectBeginnerMove,
+  selectExpertMove,
+  selectMasterMove,
+  expertAIClient,
+} from "../../engine/ai";
 import type { TurnResult } from "../../engine/game";
 import type { ClaimBonusResult } from "../../engine/bonus";
 import type { RoundSetupResult } from "../../engine/roundSetup";
@@ -227,6 +232,7 @@ export function useChannemaneGame(
   const animationTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const aiTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiBonusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settlementFallbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recentBonusClaimsRef = useRef<Map<number, number>>(new Map());
   const activeModeRef = useRef<GameMode>(gameMode);
   activeModeRef.current = gameMode;
@@ -272,6 +278,17 @@ export function useChannemaneGame(
     []
   );
 
+  const replaceVisualEvents = useCallback(
+    (...newEvents: VisualSeedAnimationEvent[]) => {
+      const stamped = newEvents.map((ev) => ({
+        ...ev,
+        sequence: ++visualSequenceRef.current,
+      }));
+      setVisualEvents(stamped);
+    },
+    []
+  );
+
   // Clear pending animation, AI, and notification timers on unmount
   useEffect(() => {
     return () => {
@@ -289,6 +306,10 @@ export function useChannemaneGame(
         clearTimeout(turnNotificationTimeoutRef.current);
         turnNotificationTimeoutRef.current = null;
         lastNotifiedTurnIdRef.current = 0;
+      }
+      if (settlementFallbackTimeoutRef.current) {
+        clearTimeout(settlementFallbackTimeoutRef.current);
+        settlementFallbackTimeoutRef.current = null;
       }
       expertAIClient.cancelPendingSearch();
     };
@@ -382,6 +403,10 @@ export function useChannemaneGame(
   );
 
   const completeVisualSettlement = useCallback(() => {
+    if (settlementFallbackTimeoutRef.current) {
+      clearTimeout(settlementFallbackTimeoutRef.current);
+      settlementFallbackTimeoutRef.current = null;
+    }
     const pending = pendingSettlementRef.current;
     if (!pending) return;
     pendingSettlementRef.current = null;
@@ -413,6 +438,10 @@ export function useChannemaneGame(
       if (turnNotificationTimeoutRef.current) {
         clearTimeout(turnNotificationTimeoutRef.current);
         turnNotificationTimeoutRef.current = null;
+      }
+      if (settlementFallbackTimeoutRef.current) {
+        clearTimeout(settlementFallbackTimeoutRef.current);
+        settlementFallbackTimeoutRef.current = null;
       }
       setTurnNotification(null);
 
@@ -504,6 +533,15 @@ export function useChannemaneGame(
           setMatchSummary(null);
           setInteractionState("ROUND_SETTLEMENT");
           pushVisualEvents(...eventsToPush);
+
+          // Safety guard if Board3D unmounts or WebGL is unavailable before emitting completion
+          if (settlementFallbackTimeoutRef.current) {
+            clearTimeout(settlementFallbackTimeoutRef.current);
+          }
+          settlementFallbackTimeoutRef.current = setTimeout(() => {
+            settlementFallbackTimeoutRef.current = null;
+            completeVisualSettlement();
+          }, 8500);
           return;
         }
 
@@ -527,7 +565,7 @@ export function useChannemaneGame(
       setMatchSummary(null);
       setInteractionState("WAITING_FOR_START");
     },
-    [commitSettlementOutcome, pushVisualEvents, setTurnNotification]
+    [commitSettlementOutcome, completeVisualSettlement, pushVisualEvents, setTurnNotification]
   );
 
   /**
@@ -641,6 +679,10 @@ export function useChannemaneGame(
         clearTimeout(turnNotificationTimeoutRef.current);
         turnNotificationTimeoutRef.current = null;
       }
+      if (settlementFallbackTimeoutRef.current) {
+        clearTimeout(settlementFallbackTimeoutRef.current);
+        settlementFallbackTimeoutRef.current = null;
+      }
       setTurnNotification(null);
 
       clearError();
@@ -730,7 +772,14 @@ export function useChannemaneGame(
           }
 
           const stepRes = gameRef.current.stepTurn();
-          if (!stepRes.success) break;
+          if (!stepRes.success) {
+            setIsAnimating(false);
+            setActiveDropPit(null);
+            setVisualHandSeeds(0);
+            setLastActionError(stepRes.error);
+            setInteractionState("WAITING_FOR_START");
+            return { success: false, error: stepRes.error };
+          }
           if (stepRes.data.type === "WAITING_FOR_CONTINUATION") {
             setHighlightedContinuationPit(stepRes.data.nextContinuationPitId ?? null);
             setInteractionState("WAITING_FOR_CONTINUATION");
@@ -878,7 +927,14 @@ export function useChannemaneGame(
             return res;
           }
           const stepRes = gameRef.current.stepTurn();
-          if (!stepRes.success) break;
+          if (!stepRes.success) {
+            setIsAnimating(false);
+            setActiveDropPit(null);
+            setVisualHandSeeds(0);
+            setLastActionError(stepRes.error);
+            setInteractionState("WAITING_FOR_START");
+            return { success: false, error: stepRes.error };
+          }
           if (stepRes.data.type === "WAITING_FOR_CONTINUATION") {
             setHighlightedContinuationPit(stepRes.data.nextContinuationPitId ?? null);
             setInteractionState("WAITING_FOR_CONTINUATION");
@@ -989,6 +1045,7 @@ export function useChannemaneGame(
         };
       }
 
+      const prevPlayer = liveState.currentPlayer;
       const bonusPitOwner = targetPit?.owner;
       clearError();
       const res = gameRef.current.claimBonus(pitId);
@@ -1021,6 +1078,9 @@ export function useChannemaneGame(
         ) {
           handleGameplayCompletion(gameRef.current.getLastTurnResult() ?? undefined);
         } else {
+          if (postBonusState.currentPlayer !== prevPlayer) {
+            setTurnCount((c) => c + 1);
+          }
           setGameState(postBonusState);
         }
       }
@@ -1086,6 +1146,10 @@ export function useChannemaneGame(
       clearTimeout(turnNotificationTimeoutRef.current);
       turnNotificationTimeoutRef.current = null;
     }
+    if (settlementFallbackTimeoutRef.current) {
+      clearTimeout(settlementFallbackTimeoutRef.current);
+      settlementFallbackTimeoutRef.current = null;
+    }
     setTurnNotification(null);
     setTurnCount((c) => c + 1);
 
@@ -1104,14 +1168,14 @@ export function useChannemaneGame(
     setInteractionState("WAITING_FOR_START");
     setHighlightedContinuationPit(null);
     setHighlightedCapturePit(null);
-    pushVisualEvents({
+    replaceVisualEvents({
       type: "NEXT_ROUND",
       seedsCount: 0,
       roundNumber: nextRoundState.round,
       playerCount: (nextRoundState.playerCount ?? 2) as SupportedPlayerCount,
     });
     return res;
-  }, [clearError, gameState.phase, matchSummary, pushVisualEvents]);
+  }, [clearError, gameState.phase, matchSummary, replaceVisualEvents]);
 
   /**
    * Sets game mode and AI difficulty.
@@ -1133,6 +1197,10 @@ export function useChannemaneGame(
       if (turnNotificationTimeoutRef.current) {
         clearTimeout(turnNotificationTimeoutRef.current);
         turnNotificationTimeoutRef.current = null;
+      }
+      if (settlementFallbackTimeoutRef.current) {
+        clearTimeout(settlementFallbackTimeoutRef.current);
+        settlementFallbackTimeoutRef.current = null;
       }
       setTurnNotification(null);
       setTurnCount((c) => c + 1);
@@ -1184,6 +1252,10 @@ export function useChannemaneGame(
         clearTimeout(turnNotificationTimeoutRef.current);
         turnNotificationTimeoutRef.current = null;
       }
+      if (settlementFallbackTimeoutRef.current) {
+        clearTimeout(settlementFallbackTimeoutRef.current);
+        settlementFallbackTimeoutRef.current = null;
+      }
       setTurnNotification(null);
       setTurnCount((c) => c + 1);
       lastNotifiedTurnIdRef.current = 0;
@@ -1225,14 +1297,14 @@ export function useChannemaneGame(
       );
       const restartedState = gameRef.current.getState();
       setGameState(restartedState);
-      pushVisualEvents({
+      replaceVisualEvents({
         type: "NEXT_ROUND",
         seedsCount: 0,
         roundNumber: restartedState.round,
         playerCount: chosenPlayerCount,
       });
     },
-    [gameMode, aiDifficulty, aiPlayer, playerCount, pushVisualEvents]
+    [gameMode, aiDifficulty, aiPlayer, playerCount, replaceVisualEvents]
   );
 
   const effectiveGameState: GameState = useMemo(() => {
@@ -1437,7 +1509,8 @@ export function useChannemaneGame(
         return cleanup;
       }
 
-      if (expectedDifficulty === "expert") {
+      if (expectedDifficulty === "expert" || expectedDifficulty === "master") {
+        const isMaster = expectedDifficulty === "master";
         const thinkingDelay = animationSettings.enabled ? 300 : 0;
         aiTimeoutRef.current = setTimeout(async () => {
           aiTimeoutRef.current = null;
@@ -1447,7 +1520,9 @@ export function useChannemaneGame(
             !gameRef.current.isTurnInProgress()
           ) {
             try {
-              const result = await expertAIClient.requestDecision(current, currentAI);
+              const result = isMaster
+                ? await expertAIClient.requestMasterDecision(current, currentAI)
+                : await expertAIClient.requestDecision(current, currentAI);
               const pitToPlay = result.pitId;
               const freshState = gameRef.current.getState();
               if (
@@ -1457,36 +1532,30 @@ export function useChannemaneGame(
               ) {
                 selectPit(pitToPlay);
               }
-            } catch {
-              // Ignore canceled or superseded search requests
-            }
-          }
-        }, thinkingDelay);
-        return cleanup;
-      }
-
-      if (expectedDifficulty === "master") {
-        const thinkingDelay = animationSettings.enabled ? 300 : 0;
-        aiTimeoutRef.current = setTimeout(async () => {
-          aiTimeoutRef.current = null;
-          const current = gameRef.current.getState();
-          if (
-            isStillActiveForAI(current, true) &&
-            !gameRef.current.isTurnInProgress()
-          ) {
-            try {
-              const result = await expertAIClient.requestMasterDecision(current, currentAI);
-              const pitToPlay = result.pitId;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              if (isCancelled || message === "Search canceled") return;
               const freshState = gameRef.current.getState();
-              if (
-                pitToPlay !== null &&
-                isStillActiveForAI(freshState, true) &&
-                !gameRef.current.isTurnInProgress()
-              ) {
-                selectPit(pitToPlay);
+              if (!isStillActiveForAI(freshState, true) || gameRef.current.isTurnInProgress()) {
+                return;
               }
-            } catch {
-              // Ignore canceled or superseded search requests
+              try {
+                const fallback = isMaster
+                  ? selectMasterMove(freshState, currentAI)
+                  : selectExpertMove(freshState, currentAI);
+                if (fallback.pitId !== null) {
+                  selectPit(fallback.pitId);
+                  return;
+                }
+              } catch (fallbackErr) {
+                setLastActionError(
+                  `${isMaster ? "Master" : "Expert"} Bot error: ${
+                    fallbackErr instanceof Error ? fallbackErr.message : message
+                  }`
+                );
+                return;
+              }
+              setLastActionError(`${isMaster ? "Master" : "Expert"} Bot error: ${message}`);
             }
           }
         }, thinkingDelay);

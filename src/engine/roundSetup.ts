@@ -2,6 +2,8 @@ import {
   OPPOSITE_PAIRS,
   INITIAL_SEEDS_PER_PIT,
   MAX_PAIRS,
+  THREE_PLAYER_TOTAL_SEEDS,
+  THREE_PLAYER_RECOVERY_SEEDS,
   getThreePlayerGroups,
   getFourPlayerGroups,
   getFivePlayerGroups,
@@ -52,6 +54,43 @@ function setPlayerStorage(state: GameState, player: Player, amount: number): voi
   else if (player === "PLAYER_4" && state.players.player4) state.players.player4.storage = amount;
   else if (player === "PLAYER_5" && state.players.player5) state.players.player5.storage = amount;
   else if (state.players.player6) state.players.player6.storage = amount;
+}
+
+/**
+ * Marks final-elimination losers disqualified and closes their pits while preserving
+ * storage totals and match seed conservation without triggering 20-seed pool reallocation.
+ */
+function finalizeMatchEndEliminations(
+  state: GameState,
+  activePlayers: Player[],
+  ineligiblePlayers: Player[]
+): { newlyDisqualified: Player[]; winner: Player | null } {
+  const sortedIneligible = [...ineligiblePlayers].sort(
+    (a, b) => getPlayerStorage(state, a) - getPlayerStorage(state, b)
+  );
+  const newlyDisqualified: Player[] = [];
+  for (const d of sortedIneligible) {
+    if (!state.disqualifiedPlayers?.includes(d)) {
+      newlyDisqualified.push(d);
+      state.disqualifiedPlayers = [
+        ...(state.disqualifiedPlayers ?? []),
+        d,
+      ];
+    }
+    for (const pit of state.pits) {
+      if (pit.owner === d) {
+        pit.status = "CLOSED";
+        pit.seeds = 0;
+        pit.bonusAvailable = false;
+      }
+    }
+  }
+  const remainingActive = activePlayers.filter((p) => !ineligiblePlayers.includes(p));
+  const winner = remainingActive.length === 1 ? remainingActive[0] : null;
+  state.phase = "MATCH_END";
+  state.turnPhase = "TURN_END";
+  state.winner = winner;
+  return { newlyDisqualified, winner };
 }
 
 /**
@@ -154,7 +193,8 @@ export function setupNextRoundThreePlayer(
         setPlayerStorage(state, d, 0);
       }
 
-      // Remaining 2 active players
+      // Remaining 2 active players enter 50-seed recovery mode (25 seeds removed from 75)
+      state.removedSeeds = THREE_PLAYER_TOTAL_SEEDS - THREE_PLAYER_RECOVERY_SEEDS;
       const remainingPlayers = getActivePlayers(state);
 
       // Set both remaining players' storage to zero
@@ -212,14 +252,19 @@ export function setupNextRoundThreePlayer(
       };
     } else if (activePlayers.length === 2) {
       // Case B: Disqualification when only two players remain
-      const disqualified = ineligiblePlayers[0];
-      if (disqualified && !state.disqualifiedPlayers?.includes(disqualified)) {
-        state.disqualifiedPlayers = [
-          ...(state.disqualifiedPlayers ?? []),
-          disqualified,
-        ];
+      const sortedIneligible = [...ineligiblePlayers].sort(
+        (a, b) => getPlayerStorage(state, a) - getPlayerStorage(state, b)
+      );
+      for (const disqualified of sortedIneligible) {
+        if (!state.disqualifiedPlayers?.includes(disqualified)) {
+          state.disqualifiedPlayers = [
+            ...(state.disqualifiedPlayers ?? []),
+            disqualified,
+          ];
+        }
       }
-      const winner = activePlayers.find((p) => p !== disqualified) ?? null;
+      const remaining = activePlayers.filter((p) => !ineligiblePlayers.includes(p));
+      const winner = remaining.length === 1 ? remaining[0] : null;
       state.phase = "MATCH_END";
       state.turnPhase = "TURN_END";
       state.winner = winner;
@@ -345,6 +390,29 @@ export function setupNextRoundFourPlayer(
   const newlyDisqualified: Player[] = [];
 
   if (ineligiblePlayers.length > 0) {
+    if (activePlayers.length - ineligiblePlayers.length <= 1) {
+      const { newlyDisqualified: finalDisqualified, winner } = finalizeMatchEndEliminations(
+        state,
+        activePlayers,
+        ineligiblePlayers
+      );
+      return {
+        success: true,
+        data: {
+          round: state.round,
+          openGroups: 0,
+          player1RemainingStorage: state.players.player1.storage,
+          player2RemainingStorage: state.players.player2.storage,
+          player3RemainingStorage: state.players.player3?.storage,
+          player4RemainingStorage: state.players.player4?.storage,
+          disqualifiedPlayers: state.disqualifiedPlayers,
+          eliminatedPlayers: finalDisqualified,
+          matchEnded: true,
+          winner,
+        },
+      };
+    }
+
     // Sort ascending by storage seeds (fewer seeds eliminated earlier)
     const sortedIneligible = [...ineligiblePlayers].sort(
       (a, b) => getPlayerStorage(state, a) - getPlayerStorage(state, b)
@@ -370,29 +438,6 @@ export function setupNextRoundFourPlayer(
     }
 
     const remainingActive = getActivePlayers(state);
-    if (remainingActive.length <= 1) {
-      // 3 or more players disqualified -> Match ends!
-      const winner = remainingActive.length === 1 ? remainingActive[0] : null;
-      state.phase = "MATCH_END";
-      state.turnPhase = "TURN_END";
-      state.winner = winner;
-
-      return {
-        success: true,
-        data: {
-          round: state.round,
-          openGroups: 0,
-          player1RemainingStorage: state.players.player1.storage,
-          player2RemainingStorage: state.players.player2.storage,
-          player3RemainingStorage: state.players.player3?.storage,
-          player4RemainingStorage: state.players.player4?.storage,
-          disqualifiedPlayers: state.disqualifiedPlayers,
-          eliminatedPlayers: newlyDisqualified,
-          matchEnded: true,
-          winner,
-        },
-      };
-    }
 
     // When an elimination occurs and 2 or 3 players remain active,
     // begin the next round with their allocations (20 seeds per active player)
@@ -511,6 +556,30 @@ export function setupNextRoundFivePlayer(
   const newlyDisqualified: Player[] = [];
 
   if (ineligiblePlayers.length > 0) {
+    if (activePlayers.length - ineligiblePlayers.length <= 1) {
+      const { newlyDisqualified: finalDisqualified, winner } = finalizeMatchEndEliminations(
+        state,
+        activePlayers,
+        ineligiblePlayers
+      );
+      return {
+        success: true,
+        data: {
+          round: state.round,
+          openGroups: 0,
+          player1RemainingStorage: state.players.player1.storage,
+          player2RemainingStorage: state.players.player2.storage,
+          player3RemainingStorage: state.players.player3?.storage,
+          player4RemainingStorage: state.players.player4?.storage,
+          player5RemainingStorage: state.players.player5?.storage,
+          disqualifiedPlayers: state.disqualifiedPlayers,
+          eliminatedPlayers: finalDisqualified,
+          matchEnded: true,
+          winner,
+        },
+      };
+    }
+
     // Sort ascending by storage seeds (fewer seeds eliminated earlier)
     const sortedIneligible = [...ineligiblePlayers].sort(
       (a, b) => getPlayerStorage(state, a) - getPlayerStorage(state, b)
@@ -536,30 +605,6 @@ export function setupNextRoundFivePlayer(
     }
 
     const remainingActive = getActivePlayers(state);
-    if (remainingActive.length <= 1) {
-      // 4 players disqualified -> Match ends!
-      const winner = remainingActive.length === 1 ? remainingActive[0] : null;
-      state.phase = "MATCH_END";
-      state.turnPhase = "TURN_END";
-      state.winner = winner;
-
-      return {
-        success: true,
-        data: {
-          round: state.round,
-          openGroups: 0,
-          player1RemainingStorage: state.players.player1.storage,
-          player2RemainingStorage: state.players.player2.storage,
-          player3RemainingStorage: state.players.player3?.storage,
-          player4RemainingStorage: state.players.player4?.storage,
-          player5RemainingStorage: state.players.player5?.storage,
-          disqualifiedPlayers: state.disqualifiedPlayers,
-          eliminatedPlayers: newlyDisqualified,
-          matchEnded: true,
-          winner,
-        },
-      };
-    }
 
     // When an elimination occurs and 2, 3, or 4 players remain active,
     // begin the next round with their allocations (20 seeds per active player)
@@ -680,6 +725,31 @@ export function setupNextRoundSixPlayer(
   const newlyDisqualified: Player[] = [];
 
   if (ineligiblePlayers.length > 0) {
+    if (activePlayers.length - ineligiblePlayers.length <= 1) {
+      const { newlyDisqualified: finalDisqualified, winner } = finalizeMatchEndEliminations(
+        state,
+        activePlayers,
+        ineligiblePlayers
+      );
+      return {
+        success: true,
+        data: {
+          round: state.round,
+          openGroups: 0,
+          player1RemainingStorage: state.players.player1.storage,
+          player2RemainingStorage: state.players.player2.storage,
+          player3RemainingStorage: state.players.player3?.storage,
+          player4RemainingStorage: state.players.player4?.storage,
+          player5RemainingStorage: state.players.player5?.storage,
+          player6RemainingStorage: state.players.player6?.storage,
+          disqualifiedPlayers: state.disqualifiedPlayers,
+          eliminatedPlayers: finalDisqualified,
+          matchEnded: true,
+          winner,
+        },
+      };
+    }
+
     // Sort ascending by storage seeds (fewer seeds eliminated earlier)
     const sortedIneligible = [...ineligiblePlayers].sort(
       (a, b) => getPlayerStorage(state, a) - getPlayerStorage(state, b)
@@ -705,31 +775,6 @@ export function setupNextRoundSixPlayer(
     }
 
     const remainingActive = getActivePlayers(state);
-    if (remainingActive.length <= 1) {
-      // 5 players disqualified -> Match ends!
-      const winner = remainingActive.length === 1 ? remainingActive[0] : null;
-      state.phase = "MATCH_END";
-      state.turnPhase = "TURN_END";
-      state.winner = winner;
-
-      return {
-        success: true,
-        data: {
-          round: state.round,
-          openGroups: 0,
-          player1RemainingStorage: state.players.player1.storage,
-          player2RemainingStorage: state.players.player2.storage,
-          player3RemainingStorage: state.players.player3?.storage,
-          player4RemainingStorage: state.players.player4?.storage,
-          player5RemainingStorage: state.players.player5?.storage,
-          player6RemainingStorage: state.players.player6?.storage,
-          disqualifiedPlayers: state.disqualifiedPlayers,
-          eliminatedPlayers: newlyDisqualified,
-          matchEnded: true,
-          winner,
-        },
-      };
-    }
 
     // When an elimination occurs and remaining players continue (5, 4, 3, or 2 active players),
     // begin the next round with their allocations (20 seeds per active player)
@@ -840,6 +885,12 @@ export function setupNextRoundSixPlayer(
  * Sets up a new round using players' storage seeds (Section 18 & 19).
  */
 export function setupNextRound(state: GameState): ActionResult<RoundSetupResult> {
+  if (state.phase === "MATCH_END") {
+    return {
+      success: false,
+      error: "Cannot setup next round: match has already ended",
+    };
+  }
   if (state.playerCount === 6) {
     return setupNextRoundSixPlayer(state);
   }
@@ -907,6 +958,8 @@ export function setupNextRound(state: GameState): ActionResult<RoundSetupResult>
   if (state.roundWinner) {
     state.currentPlayer = state.roundWinner;
     state.startingPlayer = state.roundWinner;
+  } else {
+    state.currentPlayer = state.startingPlayer;
   }
   // Reset round-specific flags
   state.roundWinner = null;

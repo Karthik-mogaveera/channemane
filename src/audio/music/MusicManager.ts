@@ -18,11 +18,12 @@ export class MusicManager {
   private isPlaying: boolean = false;
   private hasTrackLoaded: boolean = false;
   private duckHandle: { cancel: () => void } | null = null;
+  private unsubscribeSettings: (() => void) | null = null;
 
   constructor(settings?: AudioSettings) {
     this.playlist = new MusicPlaylist();
     this.settings = settings || AudioSettings.getInstance();
-    this.settings.subscribe(() => this.onSettingsChanged());
+    this.unsubscribeSettings = this.settings.subscribe(() => this.onSettingsChanged());
   }
 
   public getPlaylist(): MusicPlaylist {
@@ -143,6 +144,10 @@ export class MusicManager {
   }
 
   public dispose(): void {
+    if (this.unsubscribeSettings) {
+      this.unsubscribeSettings();
+      this.unsubscribeSettings = null;
+    }
     if (this.duckHandle) {
       this.duckHandle.cancel();
       this.duckHandle = null;

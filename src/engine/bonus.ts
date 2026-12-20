@@ -9,7 +9,7 @@ import { shouldEndRound } from "./roundEnd";
 import { executeRoundSettlement, type RoundSettlementResult } from "./settlement";
 import { checkAndHandleMatchEnd, type MatchEndResult } from "./matchEnd";
 import { hasAnyValidMove } from "./selection";
-import { getNextActivePlayer } from "./board";
+import { getActivePlayers, getNextActivePlayer } from "./board";
 
 export interface ClaimBonusResult {
   pitId: number;
@@ -135,12 +135,17 @@ export function claimBonus(
       matchResult = checkAndHandleMatchEnd(state);
       matchEnded = matchResult.isMatchEnd;
     }
-  } else {
-    // If active player now has no valid moves because of bonus claim, check auto-pass
+  } else if (state.turnPhase === "PLAYER_TURN") {
+    // If active player now has no valid moves because of bonus claim, check auto-pass across active players
     if (!hasAnyValidMove(state, state.currentPlayer)) {
-      const nextPlayer = getNextActivePlayer(state, state.currentPlayer);
-      if (hasAnyValidMove(state, nextPlayer)) {
-        state.currentPlayer = nextPlayer;
+      const maxChecks = getActivePlayers(state).length;
+      let candidate = getNextActivePlayer(state, state.currentPlayer);
+      for (let i = 0; i < maxChecks; i++) {
+        if (hasAnyValidMove(state, candidate)) {
+          state.currentPlayer = candidate;
+          break;
+        }
+        candidate = getNextActivePlayer(state, candidate);
       }
     }
   }

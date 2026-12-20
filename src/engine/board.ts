@@ -188,8 +188,11 @@ export function verifySeedConservation(state: GameState): boolean {
     return getTotalSeeds(state) + (state.removedSeeds ?? 0) === FOUR_PLAYER_TOTAL_SEEDS;
   }
   if (state.playerCount === 3) {
+    if (state.removedSeeds !== undefined) {
+      return getTotalSeeds(state) + state.removedSeeds === THREE_PLAYER_TOTAL_SEEDS;
+    }
     const expected =
-      state.disqualifiedPlayers && state.disqualifiedPlayers.length > 0
+      state.disqualifiedPlayers && state.disqualifiedPlayers.length === 1
         ? THREE_PLAYER_RECOVERY_SEEDS
         : THREE_PLAYER_TOTAL_SEEDS;
     return getTotalSeeds(state) === expected;
@@ -243,6 +246,15 @@ export function getActivePlayers(state: GameState): Player[] {
       : ["PLAYER_1", "PLAYER_2"];
   const disqualified = state.disqualifiedPlayers ?? [];
   return all.filter((p) => !disqualified.includes(p));
+}
+
+export function getPlayerStorage(state: GameState, player: Player): number {
+  if (player === "PLAYER_1") return state.players.player1.storage;
+  if (player === "PLAYER_2") return state.players.player2.storage;
+  if (player === "PLAYER_3") return state.players.player3?.storage ?? 0;
+  if (player === "PLAYER_4") return state.players.player4?.storage ?? 0;
+  if (player === "PLAYER_5") return state.players.player5?.storage ?? 0;
+  return state.players.player6?.storage ?? 0;
 }
 
 /**

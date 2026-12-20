@@ -56,8 +56,12 @@ export type WorkerAIResponse =
   | WorkerMasterResponse
   | WorkerErrorResponse;
 
-// Self-contained message listener in Worker scope
-if (typeof self !== "undefined" && typeof (self as unknown as Worker).postMessage === "function") {
+// Self-contained message listener strictly in Worker scope (never attach on window/main thread)
+if (
+  typeof window === "undefined" &&
+  typeof self !== "undefined" &&
+  typeof (self as unknown as Worker).postMessage === "function"
+) {
   self.onmessage = (event: MessageEvent<WorkerAIRequest>) => {
     const message = event.data;
     if (!message) return;

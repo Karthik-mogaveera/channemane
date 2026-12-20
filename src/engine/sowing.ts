@@ -116,6 +116,11 @@ export function sowFromPit(
 
     const nextPit = state.pits[nextOpenAfterEnd];
     if (nextPit.seeds > 0) {
+      // Stop cleanly before scooping when reaching MAX_SCOOPS so cyclic boards
+      // never leave unplaced seeds stranded in state.seedsInHand.
+      if (scoopsCount >= MAX_SCOOPS) {
+        break;
+      }
       // Continuous sowing condition met: next open pit contains seeds
       scoopsCount++;
       state.turnPhase = "CONTINUOUS_SOWING";

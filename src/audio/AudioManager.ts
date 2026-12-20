@@ -27,6 +27,7 @@ export class AudioManager {
 
   private isUnlocked: boolean = false;
   private unsubscribeEvents: (() => void) | null = null;
+  private unlockHandlerRef: (() => void) | null = null;
   private unlockListenersAttached: boolean = false;
 
   constructor() {
@@ -59,32 +60,40 @@ export class AudioManager {
 
     const unlockHandler = () => {
       this.unlockAudio();
-      window.removeEventListener("pointerdown", unlockHandler);
-      window.removeEventListener("touchstart", unlockHandler);
-      window.removeEventListener("keydown", unlockHandler);
-      this.unlockListenersAttached = false;
+      this.detachUnlockListeners();
     };
 
+    this.unlockHandlerRef = unlockHandler;
     window.addEventListener("pointerdown", unlockHandler, { once: true, passive: true });
     window.addEventListener("touchstart", unlockHandler, { once: true, passive: true });
     window.addEventListener("keydown", unlockHandler, { once: true, passive: true });
     this.unlockListenersAttached = true;
   }
 
+  private detachUnlockListeners(): void {
+    if (typeof window === "undefined" || !this.unlockHandlerRef) return;
+    window.removeEventListener("pointerdown", this.unlockHandlerRef);
+    window.removeEventListener("touchstart", this.unlockHandlerRef);
+    window.removeEventListener("keydown", this.unlockHandlerRef);
+    this.unlockHandlerRef = null;
+    this.unlockListenersAttached = false;
+  }
+
   /**
-   * Resumes Howler and underlying Web Audio context after a user interaction.
+   * Resumes Howler and underlying Web Audio context after a user interaction
+   * or OS/WebView background suspend.
    */
   public unlockAudio(): void {
-    if (this.isUnlocked) return;
-
     try {
-      // Resume Howler AudioContext
+      // Always resume Howler AudioContext if suspended (e.g. after WebView backgrounding)
       if (Howler.ctx && Howler.ctx.state === "suspended") {
         Howler.ctx.resume().catch(() => {});
       }
-      // Also ensure synthetic SoundManager audio context is primed
-      soundManager.getAudioContext();
-      this.isUnlocked = true;
+      // Always prime/resume synthetic SoundManager audio context on suspend
+      if (!this.isUnlocked) {
+        soundManager.getAudioContext();
+        this.isUnlocked = true;
+      }
     } catch {
       // Autoplay unlock fallback
     }
@@ -136,6 +145,7 @@ export class AudioManager {
   }
 
   public dispose(): void {
+    this.detachUnlockListeners();
     if (this.unsubscribeEvents) {
       this.unsubscribeEvents();
       this.unsubscribeEvents = null;

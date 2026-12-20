@@ -505,14 +505,16 @@ export function checkAndHandleMatchEnd(state: GameState): MatchEndResult {
   if (state.playerCount === 6 || state.playerCount === 5 || state.playerCount === 4) {
     const active = getActivePlayers(state);
     if (active.length <= 1) {
-      state.phase = "MATCH_END";
-      state.winner = active[0] ?? null;
       const winner = active[0] ?? null;
+      state.phase = "MATCH_END";
+      state.winner = winner;
       return {
         isMatchEnd: true,
         winner,
         loser: null,
-        reason: `${active[0]} is the sole remaining active player`,
+        reason: winner
+          ? `${winner} is the sole remaining active player`
+          : "No active players remain",
         rankings: computeMatchRankings(state, winner, null),
       };
     }
@@ -633,14 +635,16 @@ export function checkAndHandleMatchEnd(state: GameState): MatchEndResult {
   if (state.playerCount === 3) {
     const active = getActivePlayers(state);
     if (active.length <= 1) {
-      state.phase = "MATCH_END";
-      state.winner = active[0] ?? null;
       const winner = active[0] ?? null;
+      state.phase = "MATCH_END";
+      state.winner = winner;
       return {
         isMatchEnd: true,
         winner,
         loser: null,
-        reason: `${active[0]} is the sole remaining active player`,
+        reason: winner
+          ? `${winner} is the sole remaining active player`
+          : "No active players remain",
         rankings: computeMatchRankings(state, winner, null),
       };
     }
@@ -664,10 +668,12 @@ export function checkAndHandleMatchEnd(state: GameState): MatchEndResult {
         };
       }
       if (!canA) {
-        state.disqualifiedPlayers = [
-          ...(state.disqualifiedPlayers ?? []),
-          pA,
-        ];
+        if (!state.disqualifiedPlayers?.includes(pA)) {
+          state.disqualifiedPlayers = [
+            ...(state.disqualifiedPlayers ?? []),
+            pA,
+          ];
+        }
         state.phase = "MATCH_END";
         state.winner = pB;
         return {
@@ -679,10 +685,12 @@ export function checkAndHandleMatchEnd(state: GameState): MatchEndResult {
         };
       }
       if (!canB) {
-        state.disqualifiedPlayers = [
-          ...(state.disqualifiedPlayers ?? []),
-          pB,
-        ];
+        if (!state.disqualifiedPlayers?.includes(pB)) {
+          state.disqualifiedPlayers = [
+            ...(state.disqualifiedPlayers ?? []),
+            pB,
+          ];
+        }
         state.phase = "MATCH_END";
         state.winner = pA;
         return {
